@@ -2,7 +2,6 @@ package coraythan.keyswap.deckimports
 
 import coraythan.keyswap.cards.CardService
 import coraythan.keyswap.config.BadRequestException
-import coraythan.keyswap.config.SchedulingConfig
 import coraythan.keyswap.decks.DeckPageService
 import coraythan.keyswap.decks.DeckPageType
 import coraythan.keyswap.decks.DeckRepo
@@ -13,20 +12,39 @@ import coraythan.keyswap.scheduledStop
 import coraythan.keyswap.thirdpartyservices.mastervault.KeyForgeDeckDto
 import coraythan.keyswap.thirdpartyservices.mastervault.KeyforgeApi
 import coraythan.keyswap.thirdpartyservices.mastervault.keyforgeApiDeckPageSize
-import net.javacrumbs.shedlock.spring.annotation.SchedulerLock
+import net.javacrumbs.shedlock.core.LockConfiguration
+import net.javacrumbs.shedlock.core.LockProvider
+import net.javacrumbs.shedlock.core.SimpleLock
 import org.hibernate.exception.ConstraintViolationException
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.scheduling.TaskScheduler
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.client.HttpClientErrorException
-import java.util.UUID
+import org.springframework.web.client.RestClientException
+import java.time.Duration
+import java.time.Instant
 import kotlin.system.measureTimeMillis
 
 private const val lockImportNewDecksFor = "PT1M"
 private const val lockImportSkippedDecksFor = "PT3M"
+private const val lockProcessDecksToImportFor = "PT1M"
+private const val processDecksToImportLockName = "processDecksToImport"
+private val processDecksToImportLockDuration = Duration.parse(lockProcessDecksToImportFor)
+private val delayBetweenDeckImports = Duration.ofSeconds(4)
 
 var deckImportingUpToDate = false
+
+data class ImportDeckResult(
+    val deckKeyforgeId: String,
+    val success: Boolean,
+    val failureReason: String? = null,
+    val masterVaultApiException: Boolean = false,
+)
 
 @Service
 class DeckImporterService(
@@ -35,19 +53,42 @@ class DeckImporterService(
     private val deckRepo: DeckRepo,
     private val deckPageService: DeckPageService,
     private val deckCreationService: DeckCreationService,
-    private val importSkippedDeckRepo: ImportSkippedDeckRepo,
+    private val importRefreshDeckIdRepo: ImportRefreshDeckIdRepo,
+    private val lockProvider: LockProvider,
+    private val taskScheduler: TaskScheduler,
+    transactionManager: PlatformTransactionManager,
 ) {
     private val log = LoggerFactory.getLogger(this::class.java)
+    private val deckImportTransaction = TransactionTemplate(transactionManager).apply {
+        propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
+    }
 
     @Scheduled(
-        fixedDelayString = lockImportNewDecksFor,
-        initialDelayString = SchedulingConfig.importNewDecksInitialDelay
+        fixedDelayString = "PT30S",
+        initialDelayString = "PT30S"
     )
-    @SchedulerLock(
-        name = "importNewDecks",
-        lockAtLeastFor = lockImportNewDecksFor,
-        lockAtMostFor = lockImportNewDecksFor
-    )
+    fun saveRecentDeckIdsToImport() {
+        val recentDeckIds = keyforgeApi.findRecentDecks()
+        var count = 0
+        recentDeckIds.forEach { deckId ->
+            if (!importRefreshDeckIdRepo.existsByDeckKeyforgeId(deckId)) {
+                importRefreshDeckIdRepo.save(ImportRefreshDeckId(deckKeyforgeId = deckId))
+                count++
+            }
+        }
+        log.info("Successfully added $count recent deck IDs to import with explore decks.")
+    }
+
+    // TODO Turn this back on when I can get an API key
+//    @Scheduled(
+//        fixedDelayString = lockImportNewDecksFor,
+//        initialDelayString = SchedulingConfig.importNewDecksInitialDelay
+//    )
+//    @SchedulerLock(
+//        name = "importNewDecks",
+//        lockAtLeastFor = lockImportNewDecksFor,
+//        lockAtMostFor = lockImportNewDecksFor
+//    )
     fun importNewDecks() {
         log.info("$scheduledStart new deck import.")
 
@@ -132,30 +173,124 @@ class DeckImporterService(
         )
     }
 
-    //    @Scheduled(fixedDelayString = "PT3M", initialDelayString = SchedulingConfig.postProcessDecksDelay)
-    fun processSkippedDecks() {
-        log.info("$scheduledStart Process import skipped decks.")
+    /**
+     * Starts a chain that processes one deck at a time, scheduling each next deck [delayBetweenDeckImports]
+     * after the previous one finishes, so no thread is blocked while waiting. The ShedLock lock is held
+     * (and extended after every deck) for the life of the chain, so a new chain can't start until it ends.
+     */
+    @Scheduled(fixedDelayString = lockProcessDecksToImportFor, initialDelayString = "PT45S")
+    fun processDecksToImport() {
+        val lock = lockProvider.lock(
+            LockConfiguration(Instant.now(), processDecksToImportLockName, processDecksToImportLockDuration, processDecksToImportLockDuration)
+        ).orElse(null) ?: return
 
-        val process = importSkippedDeckRepo.findAllLimit1()
+        log.info("$scheduledStart Process decks to import.")
+        processNextDeckToImport(DeckImportRun(lock))
+    }
 
-        val processed = mutableListOf<String>()
+    private class DeckImportRun(var lock: SimpleLock) {
+        var imported = 0
+        var failed = 0
+    }
 
-        for (toProcess in process) {
-            try {
-                val result = importDeck(toProcess.deckKeyforgeId)
-                if (result != null) {
-                    processed.add(result)
+    private fun processNextDeckToImport(run: DeckImportRun) {
+        val stopReason = try {
+            // Each call commits its transaction before the next deck is scheduled.
+            when (val outcome = processOneDeckToImport()) {
+                DeckImportOutcome.Imported -> {
+                    run.imported++
+                    null
                 }
-            } catch (e: Exception) {
-                // Couldn't process the skipped deck, keep it in the skip list
+                DeckImportOutcome.Failed -> {
+                    run.failed++
+                    null
+                }
+                is DeckImportOutcome.Stopped -> outcome.reason
             }
+        } catch (e: Exception) {
+            log.error("Unexpected error processing decks to import.", e)
+            "Unexpected error: ${e.message}"
         }
 
-        processed.forEach {
-            importSkippedDeckRepo.deleteById(UUID.fromString(it))
+        if (stopReason == null) {
+            val extendedLock = run.lock.extend(processDecksToImportLockDuration, processDecksToImportLockDuration).orElse(null)
+            if (extendedLock != null) {
+                run.lock = extendedLock
+                taskScheduler.schedule({ processNextDeckToImport(run) }, Instant.now().plus(delayBetweenDeckImports))
+                return
+            }
+            finishDeckImportRun(run, "Lost the processDecksToImport lock.", unlock = false)
+        } else {
+            finishDeckImportRun(run, stopReason, unlock = true)
+        }
+    }
+
+    private fun finishDeckImportRun(run: DeckImportRun, stopReason: String, unlock: Boolean) {
+        if (unlock) run.lock.unlock()
+        log.info(
+            "$scheduledStop Imported ${run.imported} decks from decks to process list. " +
+                    "${run.failed} failed. Stopped because: $stopReason"
+        )
+    }
+
+    private sealed interface DeckImportOutcome {
+        data object Imported : DeckImportOutcome
+        data object Failed : DeckImportOutcome
+        data class Stopped(val reason: String) : DeckImportOutcome
+    }
+
+    private fun processOneDeckToImport(): DeckImportOutcome {
+        var process: ImportRefreshDeckId? = null
+        val result = try {
+            deckImportTransaction.execute {
+                process = importRefreshDeckIdRepo.findOneUnprocessed().firstOrNull()
+                val deckToProcess = process
+                if (deckToProcess == null) {
+                    null
+                } else {
+                    importDeck(deckToProcess.deckKeyforgeId, false).also { result ->
+                        if (result.success) {
+                            importRefreshDeckIdRepo.deleteById(result.deckKeyforgeId)
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val deckId = process?.deckKeyforgeId ?: throw e
+            log.warn("Failed processing deck $deckId", e)
+            markDeckProcessingFailed(deckId, e.message)
+            return DeckImportOutcome.Failed
         }
 
-        log.info("$scheduledStop Imported ${processed.size} skipped decks.")
+        if (result == null) {
+            return DeckImportOutcome.Stopped("No more decks to process.")
+        }
+
+        val processedDeckId = process?.deckKeyforgeId
+            ?: error("Deck import returned a result without selecting a deck.")
+
+        if (result.masterVaultApiException) {
+            return DeckImportOutcome.Stopped("Master Vault API exception (likely rate limited): ${result.failureReason}")
+        }
+
+        if (!result.success) {
+            markDeckProcessingFailed(processedDeckId, result.failureReason)
+            return DeckImportOutcome.Failed
+        }
+
+        return DeckImportOutcome.Imported
+    }
+
+    private fun markDeckProcessingFailed(deckId: String, reason: String?) {
+        deckImportTransaction.execute {
+            importRefreshDeckIdRepo.save(
+                ImportRefreshDeckId(
+                    deckKeyforgeId = deckId,
+                    processingFailed = true,
+                    processingFailedReason = reason,
+                )
+            )
+        } ?: error("Deck failure status transaction returned no result.")
     }
 
     fun updateDeck(deckId: String) {
@@ -164,37 +299,80 @@ class DeckImporterService(
         deckCreationService.updateDeck(deck)
     }
 
-    fun importDeck(deckId: String): String? {
+    /**
+     * Use Proxy will ensure we use our MV proxy, and don't timeout our requests with the primary service.
+     *
+     * User imports should always use the proxy. System imports should always use the service itself.
+     */
+    fun importDeck(deckId: String, useProxy: Boolean = true): ImportDeckResult {
         val preExistingDeck = deckRepo.findByKeyforgeId(deckId)
         if (preExistingDeck != null) {
-            return preExistingDeck.keyforgeId
+            return ImportDeckResult(deckKeyforgeId = preExistingDeck.keyforgeId, success = true)
         } else {
-            val deck = keyforgeApi.findDeckToImport(deckId)?.deck
-            if (deck != null) {
-                val expansion = Expansion.forExpansionNumber(deck.data.expansion)
-                if (!activeExpansions.contains(expansion)) {
-                    throw BadRequestException("$expansion is not yet enabled for import in DoK.")
-                }
-                // Import cards first, then save deck
-                cardService.importNewCardsForDeck(deck)
+            val deck = try {
 
-                val deckList = listOf(deck.data.copy(cards = deck.data._links?.cards))
-
-                return try {
-                    val result = deckCreationService.saveDecks(deckList).first()
-                    val keyforgeId = result.keyforgeId
-                    keyforgeId ?: throw BadRequestException(result.error ?: "Couldn't import deck.")
-                } catch (e: RuntimeException) {
-                    if (e::class.java == DataIntegrityViolationException::class.java || e::class.java == ConstraintViolationException::class.java) {
-                        // We must have a pre-existing deck now
-                        log.info("Encountered exception saving deck to import, but it was just the deck already being saved")
-                        deckId
-                    } else {
-                        throw e
+                val keyforgeDeckDto = if (useProxy) {
+                    val deckResponse = keyforgeApi.findDeckToImport(deckId)
+                    if (deckResponse?.error != null) {
+                        return ImportDeckResult(
+                            deckKeyforgeId = deckId,
+                            success = false,
+                            failureReason = deckResponse.error,
+                            masterVaultApiException = true,
+                        )
+                    } else if (deckResponse?.deck == null) {
+                        return ImportDeckResult(
+                            deckKeyforgeId = deckId,
+                            success = false,
+                            failureReason = "Null deck from keyforge API Proxy",
+                            masterVaultApiException = true,
+                        )
                     }
+                    deckResponse.deck
+                } else {
+                    val deckResponse = keyforgeApi.findDeck(deckId, true) ?: return ImportDeckResult(
+                        deckKeyforgeId = deckId,
+                        success = false,
+                        failureReason = "Null deck from Master Vault API",
+                        masterVaultApiException = true,
+                    )
+                    deckResponse
+                }
+
+                keyforgeDeckDto.also { deck ->
+                    val expansion = Expansion.forExpansionNumber(deck.data.expansion)
+                    if (!activeExpansions.contains(expansion)) {
+                        throw BadRequestException("$expansion is not yet enabled for import in DoK.")
+                    }
+                    // Import cards first, then save deck
+                    cardService.importNewCardsForDeck(deck)
+                }
+            } catch (e: RestClientException) {
+                log.warn("Master Vault request failed importing deck $deckId", e)
+                return ImportDeckResult(
+                    deckKeyforgeId = deckId,
+                    success = false,
+                    failureReason = e.message,
+                    masterVaultApiException = true,
+                )
+            }
+            val keyforgeDeck = deck.data.copy(cards = deck.data._links?.cards)
+
+            return try {
+                val result = deckCreationService.saveKeyForgeDeck(keyforgeDeck)
+                if (result.keyforgeId == null) {
+                    return ImportDeckResult(deckKeyforgeId = deckId, success = false, failureReason = (result.error ?: "") + "No keyforge ID returned.")
+                }
+                return ImportDeckResult(deckKeyforgeId = result.keyforgeId, success = result.error == null, failureReason = result.error)
+            } catch (e: RuntimeException) {
+                if (e::class.java == DataIntegrityViolationException::class.java || e::class.java == ConstraintViolationException::class.java) {
+                    // We must have a pre-existing deck now
+                    log.info("Encountered exception saving deck to import, but it was just the deck already being saved")
+                    ImportDeckResult(deckKeyforgeId = deckId, success = true)
+                } else {
+                    ImportDeckResult(deckKeyforgeId = deckId, success = false, failureReason = e.message)
                 }
             }
         }
-        return null
     }
 }

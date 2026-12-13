@@ -27,7 +27,7 @@ import java.time.Instant
 import kotlin.math.roundToInt
 import kotlin.system.measureTimeMillis
 
-const val lockUpdateUserSearchStatsFor = "PT1M"
+const val lockUpdateUserSearchStatsFor = "PT2M"
 
 @Service
 @Transactional

@@ -1,7 +1,6 @@
 package coraythan.keyswap.thirdpartyservices.mastervault
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import coraythan.keyswap.config.BadRequestException
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpEntity
 import org.springframework.http.HttpHeaders
@@ -72,6 +71,31 @@ class KeyforgeApi(
     }
 
     /**
+     * Only allows us to see the most recent 50 decks ever. No reason to page when you can just get one page of 50.
+     */
+    fun findRecentDecks(): List<String> {
+        val url = "https://www.keyforgegame.com/api/decks/explore/?page=1&page_size=50"
+
+        try {
+            val recentDecks = restTemplate.exchange(
+                url,
+                HttpMethod.GET,
+                HttpEntity<Any?>(null, HttpHeaders().let {
+                    it.set("cache-control", "no-cache")
+                    it.set("user-agent", "SpringBootRequest")
+                    it
+                }),
+                KeyForgeExploreDecksResponse::class.java
+            )
+            return recentDecks.body?.data?.map { it.id } ?: throw RuntimeException("Null response from explore decks.")
+        } catch (e: Exception) {
+            log.warn("Exception ${e.message} when requesting explore decks.")
+            throw e
+        }
+    }
+
+    /**
+     * This one doesn't work until we get API keys
      * Null implies no decks available.
      */
     fun findDecks(
@@ -86,13 +110,10 @@ class KeyforgeApi(
     }
 
     fun findDeckToImport(deckId: String): KeyForgeDeckResponse? {
-        val response = restTemplate.getForObject(
+        return restTemplate.getForObject(
             "$mvProxyBaseUrl/decks/$deckId",
             KeyForgeDeckResponse::class.java
         )
-
-        if (response?.error != null) throw BadRequestException(response.error)
-        return response
     }
 
     fun findDeck(deckId: String, withCards: Boolean = true): KeyForgeDeckDto? {

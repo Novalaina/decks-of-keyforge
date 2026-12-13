@@ -44,7 +44,7 @@ class DeckCreationService(
     private val dokCardCacheService: DokCardCacheService,
     private val sasVersionService: SasVersionService,
     private val tokenService: TokenService,
-    private val importSkippedDeckRepo: ImportSkippedDeckRepo,
+    private val importRefreshDeckIdRepo: ImportRefreshDeckIdRepo,
 ) {
     private val log = LoggerFactory.getLogger(this::class.java)
 
@@ -74,7 +74,7 @@ class DeckCreationService(
         return savedIds
     }
 
-    private fun saveKeyForgeDeck(
+    fun saveKeyForgeDeck(
         keyforgeDeck: KeyForgeDeck,
         updateDeck: Deck? = null,
     ): SavedDeckResult {
@@ -156,9 +156,10 @@ class DeckCreationService(
                 }
             }
         } else {
-            if (!importSkippedDeckRepo.existsByDeckKeyforgeId(keyforgeDeck.id)) {
-                log.warn("Saving deck: ${keyforgeDeck.id} for later. Not all houses have 12 cards. Cards: ${cardsList.groupBy { it.house }.map { it.value.map { card -> card.cardTitle } }}")
-                importSkippedDeckRepo.save(ImportSkippedDeck(keyforgeDeck.id))
+            if (!importRefreshDeckIdRepo.existsByDeckKeyforgeId(keyforgeDeck.id)) {
+                val reason = "Saving deck: ${keyforgeDeck.id} for later. Not all houses have 12 cards. Cards: ${cardsList.groupBy { it.house }.map { it.value.map { card -> card.cardTitle } }}"
+                log.warn(reason)
+                importRefreshDeckIdRepo.save(ImportRefreshDeckId(keyforgeDeck.id, processingFailed = true, processingFailedReason = reason))
             } else {
                 log.warn("Deck: ${keyforgeDeck.id} was already saved for later. Don't import it.")
             }

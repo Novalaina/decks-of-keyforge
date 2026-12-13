@@ -98,13 +98,13 @@ class DeckEndpoints(
     fun findDeckSearchResultWithCards(@PathVariable id: String) = deckSearchService.findDeckSearchResultWithCards(id)
 
     @PostMapping("/{id}/import")
-    fun importDeck(@PathVariable id: String) = deckImporterService.importDeck(id) != null
+    fun importDeck(@PathVariable id: String) = deckImporterService.importDeck(id).success
 
     @PostMapping("/{id}/import-and-add")
     fun importDeckAndAddToMyDecks(@PathVariable id: String): Boolean {
         val imported = deckImporterService.importDeck(id)
-        if (imported != null) userDeckService.markAsOwned(imported, true)
-        return imported != null
+        if (imported.success) userDeckService.markAsOwned(imported.deckKeyforgeId, true)
+        return imported.success
     }
 
     @GetMapping("/{id}/sale-info")
