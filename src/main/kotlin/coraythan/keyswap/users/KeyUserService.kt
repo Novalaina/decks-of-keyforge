@@ -98,11 +98,14 @@ class KeyUserService(
     fun userFromEmail(email: String) = userRepo.findByEmailIgnoreCase(email)
 
     /**
-     * Swaps a stored hash for a stronger hash of the same password after a successful login.
-     * Does nothing if the password changed since [currentHash] was read, so a concurrent change or reset wins.
+     * Replaces a verified password hash with a stronger hash.
+     * Rejects login if a concurrent password change prevented the replacement.
      */
     fun upgradePasswordHash(email: String, currentHash: String, newHash: String) {
-        userRepo.replacePasswordHash(email, currentHash, newHash)
+        val updated = userRepo.replacePasswordHash(email, currentHash, newHash)
+        if (updated == 0) {
+            throw org.springframework.security.authentication.BadCredentialsException("Your password changed during login. Please try again.")
+        }
     }
 
     fun findByIdOrNull(id: UUID) = userRepo.findByIdOrNull(id)
