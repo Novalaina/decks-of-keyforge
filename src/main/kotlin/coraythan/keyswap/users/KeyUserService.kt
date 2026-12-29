@@ -4,6 +4,7 @@ import coraythan.keyswap.auctions.DeckListingRepo
 import coraythan.keyswap.auctions.DeckListingStatus
 import coraythan.keyswap.config.BadRequestException
 import coraythan.keyswap.config.SchedulingConfig
+import coraythan.keyswap.config.UnauthorizedException
 import coraythan.keyswap.decks.DeckRepo
 import coraythan.keyswap.generic.Country
 import coraythan.keyswap.now
@@ -210,11 +211,18 @@ class KeyUserService(
 
     fun changePassword(currentPassword: String, newPassword: String) {
         val user = currentUserService.loggedInUserOrUnauthorized()
-        currentUserService.passwordMatches(currentPassword)
+        // Verify and replace the same hash so a reset or change committed in between is not overwritten.
+        val currentHash = user.password
+        if (currentHash == null || !passwordEncoder.matches(currentPassword, currentHash)) {
+            throw UnauthorizedException("Incorrect password")
+        }
         if (newPassword.length < 8) {
             throw BadRequestException("Please choose a password at least 8 characters long.")
         }
-        userRepo.save(user.copy(password = passwordEncoder.encode(newPassword)))
+        val updated = userRepo.replacePasswordHash(user.email, currentHash, passwordEncoder.encode(newPassword))
+        if (updated == 0) {
+            throw BadRequestException("Your password was changed elsewhere. Please enter your current password and try again.")
+        }
     }
 
     fun changeUsername(password: String, username: String) {

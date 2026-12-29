@@ -42,6 +42,13 @@ class PasswordChangeTest {
         SecurityContextHolder.getContext().authentication =
             UsernamePasswordAuthenticationToken(user.email, null)
         Mockito.`when`(userRepo.findByEmail(user.email)).thenReturn(user)
+        Mockito.`when`(
+            userRepo.replacePasswordHash(
+                Mockito.eq(user.email) ?: "",
+                Mockito.eq(user.password!!) ?: "",
+                Mockito.anyString() ?: "",
+            )
+        ).thenReturn(1)
     }
 
     @AfterEach
@@ -53,18 +60,20 @@ class PasswordChangeTest {
     fun `changes only the authenticated user's password and stores a hash`() {
         service.changePassword("current-password", "12345678")
 
-        val saved = savedUsers().single()
-        assertEquals(user.copy(password = saved.password), saved)
-        assertNotEquals("12345678", saved.password)
-        assertTrue(saved.password!!.startsWith("{argon2}"))
-        assertTrue(encoder.matches("12345678", saved.password))
-        assertFalse(encoder.matches("current-password", saved.password))
+        val replacement = passwordReplacements().single()
+        assertEquals(user.email, replacement.email)
+        assertEquals(user.password, replacement.currentHash)
+        assertNotEquals("12345678", replacement.newHash)
+        assertTrue(replacement.newHash.startsWith("{argon2}"))
+        assertTrue(encoder.matches("12345678", replacement.newHash))
+        assertFalse(encoder.matches("current-password", replacement.newHash))
+        assertTrue(savedUsers().isEmpty())
     }
 
     @Test
     fun `preserves whitespace in the new password`() {
         service.changePassword("current-password", " new-password ")
-        val password = savedUsers().single().password
+        val password = passwordReplacements().single().newHash
         assertTrue(encoder.matches(" new-password ", password))
         assertFalse(encoder.matches("new-password", password))
     }
@@ -74,6 +83,7 @@ class PasswordChangeTest {
         assertThrows(UnauthorizedException::class.java) {
             service.changePassword("wrong-password", "new-password")
         }
+        assertTrue(passwordReplacements().isEmpty())
         assertTrue(savedUsers().isEmpty())
     }
 
@@ -82,6 +92,7 @@ class PasswordChangeTest {
         assertThrows(BadRequestException::class.java) {
             service.changePassword("current-password", "1234567")
         }
+        assertTrue(passwordReplacements().isEmpty())
         assertTrue(savedUsers().isEmpty())
     }
 
@@ -91,8 +102,32 @@ class PasswordChangeTest {
         assertThrows(UnauthorizedException::class.java) {
             service.changePassword("current-password", "new-password")
         }
+        assertTrue(passwordReplacements().isEmpty())
         assertTrue(savedUsers().isEmpty())
     }
+
+    @Test
+    fun `does not overwrite a password changed after it was verified`() {
+        Mockito.`when`(
+            userRepo.replacePasswordHash(
+                Mockito.eq(user.email) ?: "",
+                Mockito.eq(user.password!!) ?: "",
+                Mockito.anyString() ?: "",
+            )
+        ).thenReturn(0)
+
+        assertThrows(BadRequestException::class.java) {
+            service.changePassword("current-password", "new-password")
+        }
+        assertEquals(1, passwordReplacements().size)
+        assertTrue(savedUsers().isEmpty())
+    }
+
+    private data class PasswordReplacement(val email: String, val currentHash: String, val newHash: String)
+
+    private fun passwordReplacements() = Mockito.mockingDetails(userRepo).invocations
+        .filter { it.method.name == "replacePasswordHash" }
+        .map { PasswordReplacement(it.getArgument(0), it.getArgument(1), it.getArgument(2)) }
 
     private fun savedUsers() = Mockito.mockingDetails(userRepo).invocations
         .filter { it.method.name == "save" }
