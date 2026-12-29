@@ -13,7 +13,7 @@ plugins {
 }
 
 group = "coraythan"
-version = "684"
+version = "685"
 
 kotlin {
     compilerOptions {
@@ -85,6 +85,8 @@ dependencies {
 
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-security")
+    // Required by Spring Security's Argon2PasswordEncoder
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-mail")
 

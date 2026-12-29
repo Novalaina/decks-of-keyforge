@@ -4,6 +4,7 @@ import coraythan.keyswap.auctions.DeckListingRepo
 import coraythan.keyswap.auctions.DeckListingStatus
 import coraythan.keyswap.config.BadRequestException
 import coraythan.keyswap.config.SchedulingConfig
+import coraythan.keyswap.config.UnauthorizedException
 import coraythan.keyswap.decks.DeckRepo
 import coraythan.keyswap.generic.Country
 import coraythan.keyswap.now
@@ -14,7 +15,7 @@ import net.javacrumbs.shedlock.spring.annotation.SchedulerLock
 import org.slf4j.LoggerFactory
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.scheduling.annotation.Scheduled
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
+import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.*
@@ -26,7 +27,7 @@ const val lockRemoveManualPatrons = "PT24H"
 class KeyUserService(
     private val userRepo: KeyUserRepo,
     private val currentUserService: CurrentUserService,
-    private val bCryptPasswordEncoder: BCryptPasswordEncoder,
+    private val passwordEncoder: PasswordEncoder,
     private val passwordResetCodeService: PasswordResetCodeService,
     private val deckListingRepo: DeckListingRepo,
     private val deckRepo: DeckRepo,
@@ -82,7 +83,7 @@ class KeyUserService(
                 id = UUID.randomUUID(),
                 username = userRegInfo.username,
                 email = userRegInfo.email.lowercase(),
-                password = bCryptPasswordEncoder.encode(userRegInfo.password),
+                password = passwordEncoder.encode(userRegInfo.password),
                 type = UserType.USER,
                 publicContactInfo = if (userRegInfo.publicContactInfo.isNullOrBlank()) null else userRegInfo.publicContactInfo,
                 allowUsersToSeeDeckOwnership = userRegInfo.allowUsersToSeeDeckOwnership,
@@ -95,6 +96,17 @@ class KeyUserService(
     }
 
     fun userFromEmail(email: String) = userRepo.findByEmailIgnoreCase(email)
+
+    /**
+     * Replaces a verified password hash with a stronger hash.
+     * Rejects login if a concurrent password change prevented the replacement.
+     */
+    fun upgradePasswordHash(email: String, currentHash: String, newHash: String) {
+        val updated = userRepo.replacePasswordHash(email, currentHash, newHash)
+        if (updated == 0) {
+            throw org.springframework.security.authentication.BadCredentialsException("Your password changed during login. Please try again.")
+        }
+    }
 
     fun findByIdOrNull(id: UUID) = userRepo.findByIdOrNull(id)
     fun findUserProfile(username: String): UserProfile? {
@@ -195,9 +207,25 @@ class KeyUserService(
             ?: throw IllegalArgumentException("No email for this code or expired.")
         val userAccount = userRepo.findByEmailIgnoreCase(emailToResetFor)
             ?: throw IllegalStateException("No account found with email $emailToResetFor")
-        val withPassword = userAccount.copy(password = bCryptPasswordEncoder.encode(newPassword))
+        val withPassword = userAccount.copy(password = passwordEncoder.encode(newPassword))
         userRepo.save(withPassword)
         passwordResetCodeService.delete(code)
+    }
+
+    fun changePassword(currentPassword: String, newPassword: String) {
+        val user = currentUserService.loggedInUserOrUnauthorized()
+        // Verify and replace the same hash so a reset or change committed in between is not overwritten.
+        val currentHash = user.password
+        if (currentHash == null || !passwordEncoder.matches(currentPassword, currentHash)) {
+            throw UnauthorizedException("Incorrect password")
+        }
+        if (newPassword.length < 8) {
+            throw BadRequestException("Please choose a password at least 8 characters long.")
+        }
+        val updated = userRepo.replacePasswordHash(user.email, currentHash, passwordEncoder.encode(newPassword))
+        if (updated == 0) {
+            throw BadRequestException("Your password was changed elsewhere. Please enter your current password and try again.")
+        }
     }
 
     fun changeUsername(password: String, username: String) {

@@ -55,6 +55,7 @@ import { screenStore } from "../ui/ScreenStore"
 import { uiStore } from "../ui/UiStore"
 import { userStore } from "../user/UserStore"
 import { UploadStoreImage } from "./UploadStoreImage"
+import { ChangePasswordButton } from "./ChangePasswordButton"
 import { PatreonRewardsTier } from "../generated-src/PatreonRewardsTier"
 
 interface MyProfileProps extends RouteComponentProps<{}> {
@@ -594,6 +595,7 @@ class MyProfileInner extends React.Component<MyProfileInnerProps> {
                                 <div style={{flexGrow: 1}}/>
                                 <LinkButton href={Routes.userProfilePage(profile.username)}>Public
                                     Profile</LinkButton>
+                                <ChangePasswordButton email={profile.email}/>
                                 <SafeKeyButton
                                     title={"Remove all decks from your account?"}
                                     description={

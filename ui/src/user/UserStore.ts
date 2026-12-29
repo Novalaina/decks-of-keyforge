@@ -231,6 +231,10 @@ export class UserStore {
             })
     }
 
+    updatePassword = async (currentPassword: string, newPassword: string) => {
+        await axiosWithoutErrors.post(`${UserStore.SECURE_CONTEXT}/update-password`, {currentPassword, newPassword})
+    }
+
     changeUsername = async (password: string, username: string) => {
         await axios.post(`${UserStore.SECURE_CONTEXT}/change-username`, {password, username})
     }

@@ -55,6 +55,10 @@ class UserEndpoints(
     @PostMapping("/secured/change-password")
     fun changePassword(@RequestBody request: ResetPasswordRequest) = userService.resetPasswordTo(request.resetCode, request.newPassword)
 
+    @PostMapping("/secured/update-password")
+    fun updatePassword(@RequestBody request: PasswordChange) =
+        userService.changePassword(request.currentPassword, request.newPassword)
+
     @PostMapping("/secured/change-username")
     fun changeUsername(@RequestBody request: UsernameChange) = userService.changeUsername(request.password, request.username)
 
@@ -70,6 +74,11 @@ class UserEndpoints(
     @PostMapping("/verify-email/{code}")
     fun verifyEmail(@PathVariable code: String) = userService.verifyEmail(code)
 }
+
+data class PasswordChange(
+        val currentPassword: String,
+        val newPassword: String,
+)
 
 data class UsernameChange(
         val password: String,
