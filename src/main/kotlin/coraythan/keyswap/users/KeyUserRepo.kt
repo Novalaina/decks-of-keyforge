@@ -28,6 +28,10 @@ interface KeyUserRepo : JpaRepository<KeyUser, UUID>, QuerydslPredicateExecutor<
     fun existsByApiKey(apiKey: String): Boolean
 
     @Modifying
+    @Query("UPDATE KeyUser keyUser SET keyUser.password = ?3 WHERE lower(keyUser.email) = lower(?1) AND keyUser.password = ?2")
+    fun replacePasswordHash(email: String, currentHash: String, newHash: String): Int
+
+    @Modifying
     @Query("UPDATE KeyUser keyUser SET keyUser.teamId = null WHERE keyUser.id = ?1")
     fun removeTeam(id: UUID)
 

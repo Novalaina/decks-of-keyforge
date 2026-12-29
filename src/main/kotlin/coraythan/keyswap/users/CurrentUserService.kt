@@ -5,13 +5,13 @@ import coraythan.keyswap.patreon.PatreonRewardsTier
 import coraythan.keyswap.patreon.levelAtLeast
 import org.slf4j.LoggerFactory
 import org.springframework.security.core.context.SecurityContextHolder
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
+import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 
 @Service
 class CurrentUserService(
     private val userRepo: KeyUserRepo,
-    private val bCryptPasswordEncoder: BCryptPasswordEncoder,
+    private val passwordEncoder: PasswordEncoder,
 ) {
     private val log = LoggerFactory.getLogger(this::class.java)
 
@@ -63,8 +63,7 @@ class CurrentUserService(
     }
 
     fun passwordMatches(password: String) {
-        log.info("Password: $password")
         val user = loggedInUserOrUnauthorized()
-        if (!bCryptPasswordEncoder.matches(password, user.password)) throw UnauthorizedException("Incorrect password")
+        if (!passwordEncoder.matches(password, user.password)) throw UnauthorizedException("Incorrect password")
     }
 }

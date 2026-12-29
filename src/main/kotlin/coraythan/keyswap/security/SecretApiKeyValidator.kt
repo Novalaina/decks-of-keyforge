@@ -10,7 +10,7 @@ class SecretApiKeyValidator(
 ) {
     fun checkApiKey(apiKey: String) {
         check(apiKey == secretApiKey) {
-            "Wrong api key! it was $apiKey"
+            "Wrong api key!"
         }
     }
 }

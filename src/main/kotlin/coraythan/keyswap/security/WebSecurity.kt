@@ -8,8 +8,7 @@ import org.springframework.security.authentication.dao.DaoAuthenticationProvider
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
-import org.springframework.security.core.userdetails.UserDetailsService
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
+import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.web.cors.CorsConfiguration
 import org.springframework.web.cors.CorsConfigurationSource
@@ -19,8 +18,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource
 @Configuration
 @EnableWebSecurity
 class WebSecurity(
-    private val userDetailsServiceImpl: UserDetailsService,
-    private val bCryptPasswordEncoder: BCryptPasswordEncoder,
+    private val userDetailsServiceImpl: UserDetailsServiceImpl,
+    private val passwordEncoder: PasswordEncoder,
     private val jwtAuthService: JwtAuthService
 ) {
 
@@ -44,7 +43,8 @@ class WebSecurity(
     fun authenticationManager(): AuthenticationManager {
         val authenticationProvider = DaoAuthenticationProvider()
         authenticationProvider.setUserDetailsService(userDetailsServiceImpl)
-        authenticationProvider.setPasswordEncoder(bCryptPasswordEncoder)
+        authenticationProvider.setPasswordEncoder(passwordEncoder)
+        authenticationProvider.setUserDetailsPasswordService(userDetailsServiceImpl)
         return ProviderManager(authenticationProvider)
     }
 

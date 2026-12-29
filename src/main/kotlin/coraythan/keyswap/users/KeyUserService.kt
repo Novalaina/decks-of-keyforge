@@ -14,7 +14,7 @@ import net.javacrumbs.shedlock.spring.annotation.SchedulerLock
 import org.slf4j.LoggerFactory
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.scheduling.annotation.Scheduled
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
+import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.*
@@ -26,7 +26,7 @@ const val lockRemoveManualPatrons = "PT24H"
 class KeyUserService(
     private val userRepo: KeyUserRepo,
     private val currentUserService: CurrentUserService,
-    private val bCryptPasswordEncoder: BCryptPasswordEncoder,
+    private val passwordEncoder: PasswordEncoder,
     private val passwordResetCodeService: PasswordResetCodeService,
     private val deckListingRepo: DeckListingRepo,
     private val deckRepo: DeckRepo,
@@ -82,7 +82,7 @@ class KeyUserService(
                 id = UUID.randomUUID(),
                 username = userRegInfo.username,
                 email = userRegInfo.email.lowercase(),
-                password = bCryptPasswordEncoder.encode(userRegInfo.password),
+                password = passwordEncoder.encode(userRegInfo.password),
                 type = UserType.USER,
                 publicContactInfo = if (userRegInfo.publicContactInfo.isNullOrBlank()) null else userRegInfo.publicContactInfo,
                 allowUsersToSeeDeckOwnership = userRegInfo.allowUsersToSeeDeckOwnership,
@@ -95,6 +95,14 @@ class KeyUserService(
     }
 
     fun userFromEmail(email: String) = userRepo.findByEmailIgnoreCase(email)
+
+    /**
+     * Swaps a stored hash for a stronger hash of the same password after a successful login.
+     * Does nothing if the password changed since [currentHash] was read, so a concurrent change or reset wins.
+     */
+    fun upgradePasswordHash(email: String, currentHash: String, newHash: String) {
+        userRepo.replacePasswordHash(email, currentHash, newHash)
+    }
 
     fun findByIdOrNull(id: UUID) = userRepo.findByIdOrNull(id)
     fun findUserProfile(username: String): UserProfile? {
@@ -195,9 +203,18 @@ class KeyUserService(
             ?: throw IllegalArgumentException("No email for this code or expired.")
         val userAccount = userRepo.findByEmailIgnoreCase(emailToResetFor)
             ?: throw IllegalStateException("No account found with email $emailToResetFor")
-        val withPassword = userAccount.copy(password = bCryptPasswordEncoder.encode(newPassword))
+        val withPassword = userAccount.copy(password = passwordEncoder.encode(newPassword))
         userRepo.save(withPassword)
         passwordResetCodeService.delete(code)
+    }
+
+    fun changePassword(currentPassword: String, newPassword: String) {
+        val user = currentUserService.loggedInUserOrUnauthorized()
+        currentUserService.passwordMatches(currentPassword)
+        if (newPassword.length < 8) {
+            throw BadRequestException("Please choose a password at least 8 characters long.")
+        }
+        userRepo.save(user.copy(password = passwordEncoder.encode(newPassword)))
     }
 
     fun changeUsername(password: String, username: String) {
