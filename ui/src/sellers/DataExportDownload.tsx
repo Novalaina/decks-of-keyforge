@@ -28,13 +28,13 @@ export const DataExportDownload = observer(() => {
 
     // Refresh when an active link expires so it isn't shown after it stops working.
     useEffect(() => {
-        if (info?.linkExpires == null) {
+        if (!canDownload || info?.linkExpires == null) {
             return
         }
         const msUntilExpired = parseISO(info.linkExpires).getTime() - Date.now()
         const timeout = setTimeout(dataExportStore.findInfo, Math.max(msUntilExpired, 0) + 1000)
         return () => clearTimeout(timeout)
-    }, [info?.linkExpires])
+    }, [canDownload, info?.linkExpires])
 
     if (userStore.loginInProgress) {
         return <Loader/>
