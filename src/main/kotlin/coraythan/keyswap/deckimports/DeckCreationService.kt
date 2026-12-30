@@ -125,7 +125,7 @@ class DeckCreationService(
             val tokenId = if (token == null) null else tokenService.cardTitleToTokenId(token.cardTitle)
 
             val expansion = Expansion.forExpansionNumber(keyforgeDeck.expansion)
-            if (updateDeck != null && expansion == Expansion.PROPHETIC_VISIONS &&
+            if (expansion == Expansion.PROPHETIC_VISIONS &&
                 cardsList.none { it.house == House.Prophecy && it.id in sortOverrides }
             ) {
                 val reason = "Master Vault did not provide a Prophecy order for deck ${keyforgeDeck.id}."
