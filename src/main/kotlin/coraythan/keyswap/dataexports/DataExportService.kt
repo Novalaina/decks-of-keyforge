@@ -170,7 +170,10 @@ class DataExportService(
         val objectKey = "exports/dok-data-export-${created.withZoneSameInstant(dataExportZone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))}.zip"
         val tempDir = exportTempDir()
         deleteLeftoverTempFiles(tempDir)
-        val requiredBytes = maxOf(minFreeTempBytes, (dataExportRepo.findFirstByOrderByCreatedDesc()?.sizeBytes ?: 0) * 5 / 4)
+        val requiredBytes = maxOf(
+            minFreeTempBytes,
+            (dataExportRepo.findFirstByOrderByCreatedDesc()?.sizeBytes ?: 0) * 5 / 4 + reservedFreeTempBytes
+        )
         val freeBytes = Files.getFileStore(tempDir).usableSpace
         if (freeBytes < requiredBytes) {
             notifyLowDiskSpace("Data export: didn't start because only ${formatBytes(freeBytes)} is free in $tempDir and it needs ${formatBytes(requiredBytes)}.")
