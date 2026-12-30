@@ -25,7 +25,9 @@ data class CardNumberSetPairOld(
     val expansion: Int,
     val cardNumber: String,
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    val enhanced: Boolean? = null
+    val enhanced: Boolean? = null,
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val sort: Int? = null,
 ) {
     fun toNew() = CardNumberSetPair(Expansion.forExpansionNumber(expansion), this.padded().cardNumber)
     private fun padded() = this.copy(cardNumber = cardNumber.padStart(3, '0'))

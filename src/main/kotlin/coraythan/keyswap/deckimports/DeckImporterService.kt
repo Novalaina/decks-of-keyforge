@@ -130,12 +130,9 @@ class DeckImporterService(
                         val decksToSaveCount = decks.data.count()
 
                         // Import cards first, then save decks
-                        decks.data.forEach {
-                            val cards = KeyForgeDeckDto(it)
-                            cardService.importNewCardsForDeck(cards)
-                        }
+                        decks.data.forEach { cardService.importNewCardsForDeck(KeyForgeDeckDto(it)) }
 
-                        val results = deckCreationService.saveDecks(decks.data)
+                        val results = deckCreationService.saveDecks(decks.data.map { KeyForgeDeckDto(it, decks._linked) })
 
                         if (decksToSaveCount >= keyforgeApiDeckPageSize) {
                             val nextPage = currentPage + 1
@@ -313,15 +310,24 @@ class DeckImporterService(
         )
 
         cardService.refreshAllCardsForDeck(mvDeck)
-        val result = deckCreationService.saveKeyForgeDeck(mvDeck.data, existingDeck)
+        val result = deckCreationService.saveKeyForgeDeck(mvDeck, existingDeck)
         if (result.error == null) log.info("Refreshed existing deck $deckId from the Master Vault")
         return ImportDeckResult(deckId, success = result.error == null, failureReason = result.error)
     }
 
     fun updateDeck(deckId: String) {
-        val deck = keyforgeApi.findDeckToImport(deckId)?.deck ?: throw BadRequestException("No deck in MV for $deckId")
-        cardService.refreshAllCardsForDeck(deck)
-        deckCreationService.updateDeck(deck)
+        val existingDeck = deckRepo.findByKeyforgeId(deckId) ?: throw BadRequestException("No deck with id $deckId")
+        val mvDeck = if (existingDeck.expansionEnum == Expansion.PROPHETIC_VISIONS) {
+            keyforgeApi.findDeck(deckId, withCards = true)
+        } else {
+            val response = keyforgeApi.findDeckToImport(deckId)
+            response?.error?.let { throw BadRequestException(it) }
+            response?.deck
+        } ?: throw BadRequestException("No deck in MV for $deckId")
+
+        cardService.refreshAllCardsForDeck(mvDeck)
+        val result = deckCreationService.saveKeyForgeDeck(mvDeck, existingDeck)
+        result.error?.let { throw BadRequestException(it) }
     }
 
     /**
@@ -364,13 +370,24 @@ class DeckImporterService(
                     deckResponse
                 }
 
-                keyforgeDeckDto.also { deck ->
+                keyforgeDeckDto.let { deck ->
                     val expansion = Expansion.forExpansionNumber(deck.data.expansion)
                     if (!activeExpansions.contains(expansion)) {
                         throw BadRequestException("$expansion is not yet enabled for import in DoK.")
                     }
-                    // Import cards first, then save deck
-                    cardService.importNewCardsForDeck(deck)
+                    val deckWithCards = if (expansion == Expansion.PROPHETIC_VISIONS && deck._linked.cards == null) {
+                        keyforgeApi.findDeck(deckId, true)?.takeIf { it._linked.cards != null }
+                            ?: return ImportDeckResult(
+                                deckId,
+                                success = false,
+                                failureReason = "Missing Master Vault card links",
+                                masterVaultApiException = true,
+                            )
+                    } else {
+                        deck
+                    }
+                    cardService.importNewCardsForDeck(deckWithCards)
+                    deckWithCards
                 }
             } catch (e: RestClientException) {
                 log.warn("Master Vault request failed importing deck $deckId", e)
@@ -381,10 +398,8 @@ class DeckImporterService(
                     masterVaultApiException = true,
                 )
             }
-            val keyforgeDeck = deck.data.copy(cards = deck.data._links?.cards)
-
             return try {
-                val result = deckCreationService.saveKeyForgeDeck(keyforgeDeck)
+                val result = deckCreationService.saveKeyForgeDeck(deck)
                 if (result.keyforgeId == null) {
                     return ImportDeckResult(deckKeyforgeId = deckId, success = false, failureReason = (result.error ?: "") + "No keyforge ID returned.")
                 }

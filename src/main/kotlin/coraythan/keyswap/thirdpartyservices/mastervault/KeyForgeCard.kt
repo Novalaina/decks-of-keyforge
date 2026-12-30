@@ -29,7 +29,8 @@ data class KeyForgeCard(
     val is_anomaly: Boolean,
     val is_enhanced: Boolean,
     val is_non_deck: Boolean,
-    val traits: String? = null
+    val traits: String? = null,
+    val sort_override: Int? = null,
 ) {
     fun toCard(): Card? {
         val powerNumber = power?.toIntOrNull() ?: 0

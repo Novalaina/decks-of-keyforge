@@ -46,6 +46,7 @@ data class AllianceDeck(
     val allianceHouses: List<AllianceHouse> = listOf(),
 
     val housesUniqueId: String = "",
+    val propheciesDeckId: String? = null,
 
     val public: Boolean = false,
 
