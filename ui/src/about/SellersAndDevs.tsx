@@ -9,6 +9,7 @@ import { DiscordButton } from "../thirdpartysites/discord/DiscordButton"
 import { userStore } from "../user/UserStore"
 import { AboutGridItem } from "./AboutPage"
 import { DokLink } from "../generic/DokLink"
+import { DataExportDownload } from "../sellers/DataExportDownload"
 
 @observer
 export class SellersAndDevs extends React.Component {
@@ -70,6 +71,15 @@ export class SellersAndDevs extends React.Component {
                         "you do the previous Api Key immediately becomes invalid. You will only be able to see this API key " +
                         "immediately after it is generated.",
                         apiKeyOrButton
+                    ]}/>
+                </AboutGridItem>
+                <AboutGridItem>
+                    <InfoListCard title={"Full Data Export"} infos={[
+                        "$6+ per month Patrons can download a zip file with every deck on DoK, its SAS and AERC values, and every card.",
+                        "The export is regenerated at the start of each month. It contains decks.ndjson (one deck per line in JSON), " +
+                        "cards.json (every card), and manifest.json (the export date, SAS version, and counts).",
+                        "Please use this instead of requesting every deck from the APIs.",
+                        <DataExportDownload/>
                     ]}/>
                 </AboutGridItem>
                 <AboutGridItem>

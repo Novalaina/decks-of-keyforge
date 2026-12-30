@@ -158,6 +158,30 @@ bootstrap, so restart the app server or update the environment after changing on
 Changing `JWT_SECRET` logs out every user. Changing `API_KEY_HMAC_SECRET` invalidates every issued public API key, so
 treat it as permanent and back it up; losing it has the same effect.
 
+## Monthly data export
+
+Starting at midnight Pacific on the 1st of each month, the app writes a zip of every deck (with its
+`deck_sas_values_searchable` values), every card, and a `manifest.json`. It uploads the zip to a private S3 bucket. The check
+repeats every 6 hours until that month's export succeeds, and it doesn't run in the `dev` env. Each
+`SUPPORT_SOPHISTICATION`+ patron can generate one 15 minute download link per export on the Sellers and Devs page. The
+two most recent exports are kept, and older ones are deleted.
+
+One-time AWS setup:
+
+1. Create a private bucket in `us-west-2` named `dok-data-exports` with Block Public Access on. To use a different
+   name, set the `DATA_EXPORT_BUCKET` environment property.
+2. Give the IAM user for `AWS_ACCESS_KEY` `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, and
+   `s3:AbortMultipartUpload` on `arn:aws:s3:::dok-data-exports/*`. Download links are signed with this user's keys, so
+   it needs `s3:GetObject`.
+3. Add a lifecycle rule that deletes incomplete multipart uploads after 1 day, so failed uploads don't keep billing.
+
+The export is written to `/var/tmp` before uploading (the system temp dir is used if `/var/tmp` doesn't exist). On
+Amazon Linux 2023 `/tmp` is stored in RAM, while `/var/tmp` is on the instance's disk. The app server needs at least
+2 GB free there (or 125% of the previous export's size, if larger); check with `df -h /var/tmp`. If there isn't
+enough space, the export logs an error and retries on the next 6-hour check. While writing, it also stops and deletes
+the partial file if free space drops below 1 GB, so it can't fill the disk. Either case emails coraythan@gmail.com,
+at most once a day.
+
 ## Deploy new version:
 
 Ensure you've revved the version in `build.gradle.kts` then run:

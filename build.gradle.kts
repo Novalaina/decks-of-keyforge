@@ -13,7 +13,7 @@ plugins {
 }
 
 group = "coraythan"
-version = "686"
+version = "687"
 
 kotlin {
     compilerOptions {

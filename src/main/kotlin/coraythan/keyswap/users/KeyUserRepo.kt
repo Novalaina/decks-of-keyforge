@@ -31,6 +31,18 @@ interface KeyUserRepo : JpaRepository<KeyUser, UUID>, QuerydslPredicateExecutor<
     @Query(value = "UPDATE key_user SET api_key_hash = ?2 WHERE id = ?1", nativeQuery = true)
     fun replaceApiKeyHash(userId: UUID, apiKeyHash: String): Int
 
+    @Transactional
+    @Modifying
+    @Query(
+        value = """
+            UPDATE key_user
+            SET data_export_link = ?2, data_export_link_generated = ?3, data_export_link_export_id = ?4
+            WHERE id = ?1 AND (data_export_link_export_id IS NULL OR data_export_link_export_id <> ?4)
+        """,
+        nativeQuery = true
+    )
+    fun setDataExportLink(userId: UUID, link: String, generated: ZonedDateTime, exportId: UUID): Int
+
     @Modifying
     @Query("UPDATE KeyUser keyUser SET keyUser.password = ?3 WHERE lower(keyUser.email) = lower(?1) AND keyUser.password = ?2")
     fun replacePasswordHash(email: String, currentHash: String, newHash: String): Int

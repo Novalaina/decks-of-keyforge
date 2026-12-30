@@ -65,4 +65,5 @@ patreon-client-id: ${PATREON_CLIENT_ID}
 secret-api-key: ${SECRET_API_KEY}
 aws-access-key: ${AWS_ACCESS_KEY}
 aws-secret-key: ${AWS_SECRET_KEY}
+data-export-bucket: ${DATA_EXPORT_BUCKET:dok-data-exports}
 jwt-secret: ${JWT_SECRET}
