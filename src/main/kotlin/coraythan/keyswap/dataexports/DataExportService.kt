@@ -156,6 +156,9 @@ class DataExportService(
     }
 
     private fun generateDataExport() {
+        val latest = dataExportRepo.findFirstByOrderByCreatedDesc()
+        val currentMonth = YearMonth.now(dataExportZone)
+        if (latest != null && YearMonth.from(latest.created.withZoneSameInstant(dataExportZone)) == currentMonth) return
         if (sasVersionRepo.findFirstBySasUpdateCompletedTimestampNullAndSasScoresUpdatedTrueOrderByIdDesc() != null) {
             log.info("Data export: skipping because a new SAS version is about to be activated. Will retry later.")
             return
