@@ -107,6 +107,15 @@ class AllianceDeckService(
             )
         )
 
+        val expansion = deckOne.expansionEnum
+        val propheciesDeck = if (expansion == Expansion.PROPHETIC_VISIONS) {
+            val sourceId = toSave.propheciesDeckId ?: deckOne.keyforgeId
+            listOf(deckOne, deckTwo, deckThree).firstOrNull { it.keyforgeId == sourceId }
+                ?: throw BadRequestException("No prophecies deck provided.")
+        } else {
+            null
+        }
+
         val allianceDeckUniqueKey = AllianceDeck.uniqueHousesId(
             listOf(
                 Pair(toSave.houseOne, toSave.houseOneDeckId),
@@ -114,7 +123,7 @@ class AllianceDeckService(
                 Pair(toSave.houseThree, toSave.houseThreeDeckId),
             ),
             toSave.tokenName,
-            toSave.propheciesDeckId
+            propheciesDeck?.keyforgeId ?: toSave.propheciesDeckId
         )
 
         var allianceDeck = allianceDeckRepo.findFirst1ByHousesUniqueId(allianceDeckUniqueKey).firstOrNull()
@@ -128,7 +137,6 @@ class AllianceDeckService(
             )
                 .sortedBy { it.second.ordinal }
 
-            val expansion = deckOne.expansionEnum
             if (expansion == Expansion.MARTIAN_CIVIL_WAR) {
                 if (deckTwo.expansionEnum != deckThree.expansionEnum) {
                     throw BadRequestException(
@@ -158,23 +166,6 @@ class AllianceDeckService(
                                 bonusHouses = it.bonusHouses,
                             )
                         }
-                }.let { cardsByHouse ->
-                    if (expansion == Expansion.PROPHETIC_VISIONS) {
-                        val propheciesDeck = if (toSave.propheciesDeckId == toSave.houseOneDeckId) {
-                            deckOne
-                        } else if (toSave.propheciesDeckId == toSave.houseTwoDeckId) {
-                            deckTwo
-                        } else if (toSave.propheciesDeckId == toSave.houseThreeDeckId) {
-                            deckThree
-                        } else {
-                            throw BadRequestException("No prophecies deck provided.")
-                        }
-                        val prophecies = cardCache.cardsForDeck(propheciesDeck)
-                            .filter { it.house == House.Prophecy }
-                        cardsByHouse.plus(Pair(House.Prophecy, prophecies.map { TheoryCard(it.card.cardTitle) }))
-                    } else {
-                        cardsByHouse
-                    }
                 },
                 expansion = expansion,
                 tokenTitle = toSave.tokenName,
@@ -182,12 +173,17 @@ class AllianceDeckService(
             )
 
             val bonusIcons = allianceDeckInfo.bonusIcons
-            val deck = deckCreationService.viewTheoreticalDeck(allianceDeckInfo)
+            val deck = if (propheciesDeck == null) {
+                deckCreationService.viewTheoreticalDeck(allianceDeckInfo)
+            } else {
+                deckCreationService.buildPropheticVisionsAlliance(allianceName, deckHousePairs, propheciesDeck, toSave.tokenName)
+            }
             val cards = cardCache.cardsForDeck(deck)
 
             val tempAllianceDeck = AllianceDeck.fromDeck(deck, cards, user)
                 .copy(
                     housesUniqueId = allianceDeckUniqueKey,
+                    propheciesDeckId = propheciesDeck?.keyforgeId,
                     sasVersion = sasVersionService.findSasVersion()
                 )
                 .withBonusIcons(bonusIcons)

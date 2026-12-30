@@ -217,8 +217,10 @@ const DisplayProphecies = observer((props: { deck: DeckSearchResult, compact: bo
                 <Divider/>
                 <Box
                     display={"grid"}
+                    gridAutoFlow={"column"}
                     gridColumnGap={spacing(1)}
                     gridTemplateColumns={"1fr 1fr"}
+                    gridTemplateRows={"auto auto"}
                     mt={0.5}
                 >
                     {prophecies.map(prophecy => (

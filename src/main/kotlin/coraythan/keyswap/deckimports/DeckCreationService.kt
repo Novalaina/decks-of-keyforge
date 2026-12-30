@@ -1,10 +1,13 @@
 package coraythan.keyswap.deckimports
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.readValue
 import coraythan.keyswap.House
+import coraythan.keyswap.alliancedecks.AllianceDeckRepo
 import coraythan.keyswap.cards.*
 import coraythan.keyswap.cards.dokcards.DokCardCacheService
 import coraythan.keyswap.cards.dokcards.toLegacyUrlFriendlyCardTitle
+import coraythan.keyswap.cards.extrainfo.CardNumberSetPairOld
 import coraythan.keyswap.decks.DeckRepo
 import coraythan.keyswap.decks.DeckSasValuesSearchableRepo
 import coraythan.keyswap.decks.DeckSasValuesUpdatableRepo
@@ -15,7 +18,6 @@ import coraythan.keyswap.expansions.Expansion
 import coraythan.keyswap.sasupdate.SasVersionService
 import coraythan.keyswap.synergy.DeckSynergyInfo
 import coraythan.keyswap.synergy.synergysystem.DeckSynergyService
-import coraythan.keyswap.thirdpartyservices.mastervault.KeyForgeDeck
 import coraythan.keyswap.thirdpartyservices.mastervault.KeyForgeDeckDto
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
@@ -45,14 +47,9 @@ class DeckCreationService(
     private val sasVersionService: SasVersionService,
     private val tokenService: TokenService,
     private val importRefreshDeckIdRepo: ImportRefreshDeckIdRepo,
+    private val allianceDeckRepo: AllianceDeckRepo,
 ) {
     private val log = LoggerFactory.getLogger(this::class.java)
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    fun updateDeck(mvDeck: KeyForgeDeckDto) {
-        log.info("Update deck ${mvDeck.data.name}")
-        saveKeyForgeDeck(mvDeck.data, deckRepo.findByKeyforgeId(mvDeck.data.id))
-    }
 
     /**
      * Only set current page if this is auto importing new decks
@@ -60,12 +57,12 @@ class DeckCreationService(
      * returns Pair(count, newCard)
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    fun saveDecks(deck: List<KeyForgeDeck>): List<SavedDeckResult> {
+    fun saveDecks(deck: List<KeyForgeDeckDto>): List<SavedDeckResult> {
         val savedIds = mutableListOf<SavedDeckResult>()
         deck
-            .forEach { keyforgeDeck ->
-                val savedId = if (deckRepo.findByKeyforgeId(keyforgeDeck.id) == null) saveKeyForgeDeck(
-                    keyforgeDeck,
+            .forEach { mvDeck ->
+                val savedId = if (deckRepo.findByKeyforgeId(mvDeck.data.id) == null) saveKeyForgeDeck(
+                    mvDeck,
                 ) else null
                 if (savedId != null) {
                     savedIds.add(savedId)
@@ -75,9 +72,13 @@ class DeckCreationService(
     }
 
     fun saveKeyForgeDeck(
-        keyforgeDeck: KeyForgeDeck,
+        mvDeck: KeyForgeDeckDto,
         updateDeck: Deck? = null,
     ): SavedDeckResult {
+        val keyforgeDeck = mvDeck.data
+        val sortOverrides = mvDeck._linked.cards.orEmpty().mapNotNull { card ->
+            card.sort_override?.let { card.id to it }
+        }.toMap()
 
         val checkCards =
             (keyforgeDeck.cards ?: keyforgeDeck._links?.cards)
@@ -124,10 +125,17 @@ class DeckCreationService(
             val tokenId = if (token == null) null else tokenService.cardTitleToTokenId(token.cardTitle)
 
             val expansion = Expansion.forExpansionNumber(keyforgeDeck.expansion)
+            if (expansion == Expansion.PROPHETIC_VISIONS &&
+                cardsList.none { it.house == House.Prophecy && it.id in sortOverrides }
+            ) {
+                val reason = "Master Vault did not provide a Prophecy order for deck ${keyforgeDeck.id}."
+                log.warn(reason)
+                return SavedDeckResult(error = reason)
+            }
             val houses = keyforgeDeck._links?.houses?.mapNotNull { House.fromMasterVaultValue(it) }
                 ?: throw IllegalStateException("Deck didn't have houses.")
 
-            checkHouseAndCardCounts(keyforgeDeck.id, expansion, houses, cardsList)
+            checkHouseAndCardCounts(keyforgeDeck.id, expansion, houses, cardsList.size)
 
             val bonusIconSimpleCards = keyforgeDeck.createBonusIconsInfo(houses, cardsList)
 
@@ -136,15 +144,32 @@ class DeckCreationService(
             try {
                 val savedDeck = if (updateDeck != null) {
                     // Do this so we make sure we fix any bad card ids
-                    val validatedDeck = validateAndRateDeck(deckToSave, houses, cardsList, token?.cardTitle)
+                    val validatedDeck = validateAndRateDeck(
+                        deckToSave, houses, cardsList, token?.cardTitle, sortOverrides = sortOverrides,
+                    )
                     deckRepo.save(validatedDeck)
                 } else {
                     saveDeck(
                         deckToSave,
                         houses,
                         cardsList,
-                        token
+                        token,
+                        sortOverrides,
                     )
+                }
+                if (updateDeck != null && expansion == Expansion.PROPHETIC_VISIONS) {
+                    allianceDeckRepo.findByPropheciesDeckId(savedDeck.keyforgeId).forEach { alliance ->
+                        val sourceHouses = alliance.allianceHouses.map { house ->
+                            val source = if (house.deckId == savedDeck.id) {
+                                savedDeck
+                            } else {
+                                deckRepo.findByIdOrNull(house.deckId)
+                                    ?: error("Missing source deck ${house.deckId} for Alliance ${alliance.id}")
+                            }
+                            source to house.house
+                        }
+                        allianceDeckRepo.save(alliance.copy(cardIds = buildPropheticVisionsCardIds(sourceHouses, savedDeck)))
+                    }
                 }
                 return SavedDeckResult(savedDeck.id, savedDeck.keyforgeId)
             } catch (e: DataIntegrityViolationException) {
@@ -179,6 +204,30 @@ class DeckCreationService(
 
     }
 
+    fun buildPropheticVisionsAlliance(
+        name: String,
+        sourceHouses: List<Pair<Deck, House>>,
+        propheciesDeck: Deck,
+        tokenName: String?,
+    ): Deck = Deck(
+        keyforgeId = UUID.randomUUID().toString(),
+        name = name,
+        expansion = Expansion.PROPHETIC_VISIONS.expansionNumber,
+        cardIds = buildPropheticVisionsCardIds(sourceHouses, propheciesDeck),
+        houseNamesString = sourceHouses.map { it.second }.sorted().joinToString("|"),
+        tokenNumber = tokenName?.let { tokenService.cardTitleToTokenId(it) },
+    )
+
+    private fun buildPropheticVisionsCardIds(sourceHouses: List<Pair<Deck, House>>, propheciesDeck: Deck): String {
+        val cards = (sourceHouses + (propheciesDeck to House.Prophecy)).flatMap { (deck, house) ->
+            objectMapper.readValue<CardIds>(deck.cardIds).cardIds.getValue(house).map { house to it }
+        }
+        checkHouseAndCardCounts(
+            propheciesDeck.keyforgeId, Expansion.PROPHETIC_VISIONS, sourceHouses.map { it.second }, cards.size, alliance = true,
+        )
+        return objectMapper.writeValueAsString(CardIds.fromCards(cards))
+    }
+
     fun rateDeck(inputDeck: Deck): DeckSynergyInfo {
         val cards = dokCardCacheService.cardsForDeck(inputDeck)
         val token = dokCardCacheService.tokenForDeck(inputDeck)
@@ -186,8 +235,14 @@ class DeckCreationService(
         return deckSynergyInfo
     }
 
-    private fun saveDeck(deck: Deck, houses: List<House>, cardsList: List<Card>, token: Card?): Deck {
-        val ratedDeck = validateAndRateDeck(deck, houses, cardsList, token?.cardTitle)
+    private fun saveDeck(
+        deck: Deck,
+        houses: List<House>,
+        cardsList: List<Card>,
+        token: Card?,
+        sortOverrides: Map<String, Int>,
+    ): Deck {
+        val ratedDeck = validateAndRateDeck(deck, houses, cardsList, token?.cardTitle, sortOverrides = sortOverrides)
         val saved = deckRepo.save(ratedDeck)
         val deckSyns = rateDeck(saved)
         val sasVersion = sasVersionService.findSasVersion()
@@ -203,15 +258,19 @@ class DeckCreationService(
         houses: List<House>,
         cardsList: List<Card>,
         tokenName: String? = null,
-        alliance: Boolean = false
+        alliance: Boolean = false,
+        sortOverrides: Map<String, Int> = emptyMap(),
     ): Deck {
-        checkHouseAndCardCounts(deck.keyforgeId, deck.expansionEnum, houses, cardsList, alliance)
+        checkHouseAndCardCounts(deck.keyforgeId, deck.expansionEnum, houses, cardsList.size, alliance)
 
+        val cardIds = CardIds.fromCards(cardsList.map {
+            it.house to CardNumberSetPairOld(it.expansion, it.dokCardNumber(), it.enhanced, sortOverrides[it.id])
+        })
         val saveable = deck
             .copy(
                 evilTwin = cardsList.any { it.isEvilTwin() },
                 houseNamesString = houses.sorted().joinToString("|"),
-                cardIds = objectMapper.writeValueAsString(CardIds.fromCards(cardsList)),
+                cardIds = objectMapper.writeValueAsString(cardIds),
                 tokenNumber = if (tokenName == null) {
                     null
                 } else {
@@ -252,14 +311,14 @@ class DeckCreationService(
         id: String,
         expansion: Expansion,
         houses: List<House>,
-        cards: List<Card>,
+        cardCount: Int,
         alliance: Boolean = false
     ) {
         if (expansion == Expansion.CRUCIBLE_CLASH && alliance) {
-            if (cards.size != 36) {
+            if (cardCount != 36) {
                 error("Deck $id must have ${expansion.expectedCardCount} cards.")
             }
-        } else if (cards.size != expansion.expectedCardCount) {
+        } else if (cardCount != expansion.expectedCardCount) {
             error("Deck $id must have ${expansion.expectedCardCount} cards.")
         }
         if (expansion.singleHouse && !alliance) {

@@ -159,11 +159,13 @@ export class DeckStore implements DeckStoreInterface {
         }
     }
 
-    refreshDeckScores = (keyforgeId: string) => {
-        axios.post(`${DeckStore.SECURE_CONTEXT}/${keyforgeId}/refresh-deck-scores`)
-            .then(() => {
-                messageStore.setSuccessMessage("Deck refreshed! Reload the page to any changes.")
-            })
+    refreshDeckScores = async (keyforgeId: string) => {
+        await axios.post(`${DeckStore.SECURE_CONTEXT}/${keyforgeId}/refresh-deck-scores`)
+        this.simpleDecks.delete(keyforgeId)
+        if (this.deck?.deck.keyforgeId === keyforgeId) {
+            await this.findDeck(keyforgeId)
+        }
+        messageStore.setSuccessMessage("Deck refreshed!")
     }
 
     importDeck = async (keyforgeId: string) => {

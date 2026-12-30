@@ -64,18 +64,30 @@ class DataExportDownloadServiceTest {
     }
 
     @Test
-    fun `hides expired links and allows a new link once the export is refreshed`() {
+    fun `shows an unexpired link for the current export and hides expired links`() {
         `when`(currentUser.hasPatronLevelOrUnauthorized(dataExportPatreonTier))
-            .thenReturn(withLink(generated = now().minusMinutes(5), exportId = UUID.randomUUID()))
+            .thenReturn(withLink(generated = now().minusMinutes(5), exportId = export.id))
         val active = service.findDownloadInfo()
         assertEquals("https://old-link", active.link)
-        assertTrue(active.canGenerateLink)
+        assertNotNull(active.linkExpires)
+        assertFalse(active.canGenerateLink)
 
         `when`(currentUser.hasPatronLevelOrUnauthorized(dataExportPatreonTier))
             .thenReturn(withLink(generated = now().minusMinutes(16), exportId = export.id))
         val expired = service.findDownloadInfo()
         assertNull(expired.link)
+        assertNull(expired.linkExpires)
         assertFalse(expired.canGenerateLink)
+    }
+
+    @Test
+    fun `hides an unexpired link for a previous export and allows a new link once the export is refreshed`() {
+        `when`(currentUser.hasPatronLevelOrUnauthorized(dataExportPatreonTier))
+            .thenReturn(withLink(generated = now().minusMinutes(5), exportId = UUID.randomUUID()))
+        val info = service.findDownloadInfo()
+        assertNull(info.link)
+        assertNull(info.linkExpires)
+        assertTrue(info.canGenerateLink)
     }
 
     private fun withLink(generated: ZonedDateTime, exportId: UUID) = user.copy(

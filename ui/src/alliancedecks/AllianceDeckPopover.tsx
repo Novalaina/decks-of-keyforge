@@ -12,6 +12,7 @@ import {
     Typography
 } from "@material-ui/core"
 import { Clear } from "@material-ui/icons"
+import { uniqBy } from "lodash"
 import { observer } from "mobx-react"
 import React from "react"
 import { useHistory } from "react-router-dom"
@@ -28,7 +29,6 @@ import { House } from "../generated-src/House"
 import { Expansion } from "../generated-src/Expansion"
 import { ExpansionIcon } from "../expansions/ExpansionIcon"
 import { userDeckStore } from "../userdeck/UserDeckStore"
-import { uniqBy } from "lodash"
 
 export const AllianceDeckPopover = observer(() => {
 

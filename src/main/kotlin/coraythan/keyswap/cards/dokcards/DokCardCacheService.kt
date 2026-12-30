@@ -190,6 +190,7 @@ class  DokCardCacheService(
                         card,
                         entry.key,
                         Expansion.forExpansionNumber(cardNum.expansion),
+                        cardNum.sort,
                     )
                 }
             }

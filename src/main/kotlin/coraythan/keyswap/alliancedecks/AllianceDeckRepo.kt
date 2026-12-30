@@ -9,4 +9,6 @@ import java.util.*
 interface AllianceDeckRepo : JpaRepository<AllianceDeck, UUID>, QuerydslPredicateExecutor<AllianceDeck> {
     fun findFirst1ByHousesUniqueId(allianceHousesKey: String): List<AllianceDeck>
     fun findFirst1000BySasVersionNot(sasVersion: Int): List<AllianceDeck>
+
+    fun findByPropheciesDeckId(propheciesDeckId: String): List<AllianceDeck>
 }

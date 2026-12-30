@@ -9,13 +9,8 @@ data class CardIds(
     val cardIds: Map<House, List<CardNumberSetPairOld>>
 ) {
     companion object {
-        fun fromCards(cards: List<Card>): CardIds {
-            return CardIds(cards.groupBy { it.house }.mapValues { houseToCards ->
-                houseToCards.value.map {
-                    CardNumberSetPairOld(it.expansion, it.dokCardNumber(), it.enhanced)
-                }
-            })
-        }
+        fun fromCards(cards: List<Pair<House, CardNumberSetPairOld>>): CardIds =
+            CardIds(cards.groupBy({ it.first }, { it.second }))
     }
 }
 
