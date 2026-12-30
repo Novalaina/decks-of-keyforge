@@ -57,7 +57,10 @@ class DataExportDownloadService(
 
     private fun downloadInfo(user: KeyUser, latest: DataExport?): DataExportDownloadInfo {
         val linkExpires: ZonedDateTime? = user.dataExportLinkGenerated?.plus(downloadLinkDuration.toJavaDuration())
-        val activeLink = if (user.dataExportLink != null && linkExpires != null && linkExpires.isAfter(now())) {
+        val activeLink = if (
+            latest != null && user.dataExportLinkExportId == latest.id &&
+            user.dataExportLink != null && linkExpires != null && linkExpires.isAfter(now())
+        ) {
             user.dataExportLink
         } else {
             null
