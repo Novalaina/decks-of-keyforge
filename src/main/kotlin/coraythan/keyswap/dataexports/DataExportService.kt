@@ -48,15 +48,16 @@ private const val minFreeTempBytes = 2L * 1024 * 1024 * 1024
 private const val reservedFreeTempBytes = 1L * 1024 * 1024 * 1024
 
 // Deck columns selected before the deck_sas_values_searchable columns. Keep in sync with deckPageSql.
-private const val deckColumnCount = 17
+private const val deckColumnCount = 18
 
 private val deckPageSql = """
     SELECT d.keyforge_id, d.name, d.expansion, d.power_level, d.chains, d.wins, d.losses,
            d.wishlist_count, d.funny_count, d.evil_twin, d.card_ids, d.token_number, d.house_names_string,
-           d.bonus_icons_string, d.import_date_time, d.twin_id, d.id,
+           tok.card_title AS token_name, d.bonus_icons_string, d.import_date_time, d.twin_id, d.id,
            dsvs.*
     FROM deck d
     LEFT JOIN deck_sas_values_searchable dsvs ON dsvs.deck_id = d.id
+    LEFT JOIN token tok ON tok.id = d.token_number
     WHERE d.id > ?
     ORDER BY d.id
     LIMIT ?
