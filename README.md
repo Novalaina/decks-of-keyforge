@@ -162,17 +162,20 @@ treat it as permanent and back it up; losing it has the same effect.
 
 Starting at midnight Pacific on the 1st of each month, the app writes a zip of every deck (with its
 `deck_sas_values_searchable` values), every card, and a `manifest.json`. It uploads the zip to a private S3 bucket. The check
-repeats every 6 hours until that month's export succeeds, and it doesn't run in the `dev` env. Each
+repeats every 6 hours until that month's export succeeds, and it only runs in the `prod` env. Each
 `SUPPORT_SOPHISTICATION`+ patron can generate one 15 minute download link per export on the Sellers and Devs page. The
-two most recent exports are kept, and older ones are deleted.
+two most recent exports are kept, and older ones are deleted. If an archive uploads but its database record fails to
+save, the archive is deleted right away. Each 6-hour check also deletes any archive under `exports/` that has no
+database record and is more than a day old, e.g. if the app stopped between the upload and the save.
 
 One-time AWS setup:
 
 1. Create a private bucket in `us-west-2` named `dok-data-exports` with Block Public Access on. To use a different
    name, set the `DATA_EXPORT_BUCKET` environment property.
 2. Give the IAM user for `AWS_ACCESS_KEY` `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, and
-   `s3:AbortMultipartUpload` on `arn:aws:s3:::dok-data-exports/*`. Download links are signed with this user's keys, so
-   it needs `s3:GetObject`.
+   `s3:AbortMultipartUpload` on `arn:aws:s3:::dok-data-exports/*`, plus `s3:ListBucket` on
+   `arn:aws:s3:::dok-data-exports` (used to find orphaned archives). Download links are signed with this user's keys,
+   so it needs `s3:GetObject`. `AmazonS3FullAccess` also covers all of these.
 3. Add a lifecycle rule that deletes incomplete multipart uploads after 1 day, so failed uploads don't keep billing.
 
 The export is written to `/var/tmp` before uploading (the system temp dir is used if `/var/tmp` doesn't exist). On

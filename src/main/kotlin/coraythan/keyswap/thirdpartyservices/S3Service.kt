@@ -9,6 +9,7 @@ import aws.sdk.kotlin.services.s3.model.CompletedPart
 import aws.sdk.kotlin.services.s3.model.CreateMultipartUploadRequest
 import aws.sdk.kotlin.services.s3.model.DeleteObjectRequest
 import aws.sdk.kotlin.services.s3.model.GetObjectRequest
+import aws.sdk.kotlin.services.s3.model.ListObjectsV2Request
 import aws.sdk.kotlin.services.s3.model.PutObjectRequest
 import aws.sdk.kotlin.services.s3.model.UploadPartRequest
 import aws.sdk.kotlin.services.s3.presigners.presignGetObject
@@ -30,6 +31,8 @@ import java.util.*
 import kotlin.time.Duration
 
 private const val dataExportPartSize = 32 * 1024 * 1024
+
+data class DataExportObject(val key: String, val lastModified: java.time.Instant)
 
 @Service
 class S3Service(
@@ -171,6 +174,31 @@ class S3Service(
                     key = objKey
                     responseContentDisposition = "attachment; filename=\"$fileName\""
                 }, expiresIn).url.toString()
+            }
+        }
+    }
+
+    fun listDataExports(prefix: String): List<DataExportObject> {
+        return runBlocking {
+            s3Client().use { s3 ->
+                val objects = mutableListOf<DataExportObject>()
+                var token: String? = null
+                do {
+                    val response = s3.listObjectsV2(ListObjectsV2Request {
+                        bucket = dataExportBucket
+                        this.prefix = prefix
+                        continuationToken = token
+                    })
+                    response.contents?.forEach { obj ->
+                        val key = obj.key
+                        val lastModified = obj.lastModified
+                        if (key != null && lastModified != null) {
+                            objects.add(DataExportObject(key, java.time.Instant.ofEpochSecond(lastModified.epochSeconds)))
+                        }
+                    }
+                    token = if (response.isTruncated == true) response.nextContinuationToken else null
+                } while (token != null)
+                objects
             }
         }
     }

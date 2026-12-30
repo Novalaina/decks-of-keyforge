@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonGenerator
 import com.fasterxml.jackson.core.StreamWriteFeature
 import com.fasterxml.jackson.databind.json.JsonMapper
 import com.fasterxml.jackson.module.kotlin.kotlinModule
+import coraythan.keyswap.cards.dokCardNumber
 import coraythan.keyswap.config.Env
 import coraythan.keyswap.emails.EmailService
 import coraythan.keyswap.now
@@ -43,6 +44,8 @@ private const val dataExportSchemaVersion = 1
 private const val deckPageSize = 5000
 private const val exportsToKeep = 2
 private const val tempFilePrefix = "dok-data-export"
+private const val exportKeyPrefix = "exports/"
+private val orphanedExportMinAge: Duration = Duration.ofDays(1)
 private const val minFreeTempBytes = 2L * 1024 * 1024 * 1024
 // The export is abandoned if free space drops below this while writing, so it can't fill the disk.
 private const val reservedFreeTempBytes = 1L * 1024 * 1024 * 1024
@@ -116,7 +119,15 @@ class DataExportService(
      */
     @Scheduled(cron = "0 0 */6 * * *", zone = "America/Los_Angeles")
     fun generateMonthlyDataExport() {
-        if (env == Env.dev) return
+        if (env != Env.prod) {
+            log.info("Data export: skipping because environment is not production.")
+            return
+        }
+        try {
+            deleteOrphanedExports()
+        } catch (e: Throwable) {
+            log.error("$scheduledException deleting orphaned data exports", e)
+        }
         try {
             val latest = dataExportRepo.findFirstByOrderByCreatedDesc()
             val currentMonth = YearMonth.now(dataExportZone)
@@ -167,7 +178,7 @@ class DataExportService(
 
         val sasVersion = activeSasVersion()
         val created = now()
-        val objectKey = "exports/dok-data-export-${created.withZoneSameInstant(dataExportZone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))}.zip"
+        val objectKey = "${exportKeyPrefix}dok-data-export-${created.withZoneSameInstant(dataExportZone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))}.zip"
         val tempDir = exportTempDir()
         deleteLeftoverTempFiles(tempDir)
         val requiredBytes = maxOf(
@@ -198,16 +209,27 @@ class DataExportService(
             log.info("Data export: wrote $deckCount decks and $cardCount cards ($sizeBytes bytes) in ${msToWrite / 1000}s. Uploading.")
             s3Service.uploadDataExport(file, objectKey)
 
-            dataExportRepo.save(
-                DataExport(
-                    objectKey = objectKey,
-                    sasVersion = sasVersion,
-                    deckCount = deckCount,
-                    cardCount = cardCount,
-                    sizeBytes = sizeBytes,
-                    created = created,
+            try {
+                dataExportRepo.save(
+                    DataExport(
+                        objectKey = objectKey,
+                        sasVersion = sasVersion,
+                        deckCount = deckCount,
+                        cardCount = cardCount,
+                        sizeBytes = sizeBytes,
+                        created = created,
+                    )
                 )
-            )
+            } catch (e: Throwable) {
+                try {
+                    s3Service.deleteDataExport(objectKey)
+                    log.info("Data export: deleted $objectKey because its database record couldn't be saved")
+                } catch (deleteException: Throwable) {
+                    log.error("Data export: couldn't delete $objectKey after its record failed to save. " +
+                            "It will be removed by the orphaned export cleanup.", deleteException)
+                }
+                throw e
+            }
             log.info("Data export: published $objectKey")
 
             deleteOldExports()
@@ -237,6 +259,25 @@ class DataExportService(
     }
 
     private fun activeSasVersion() = sasVersionRepo.findFirstBySasUpdateCompletedTimestampNotNullOrderByIdDesc().version
+
+    /**
+     * Deletes uploaded archives with no database record, e.g. if the app stopped between the upload and saving the
+     * record. Recent uploads are skipped because their record may still be saving.
+     */
+    private fun deleteOrphanedExports() {
+        val knownKeys = dataExportRepo.findAll().map { it.objectKey }.toSet()
+        val cutoff = Instant.now().minus(orphanedExportMinAge)
+        s3Service.listDataExports(exportKeyPrefix)
+            .filter { it.key !in knownKeys && it.lastModified.isBefore(cutoff) }
+            .forEach {
+                try {
+                    s3Service.deleteDataExport(it.key)
+                    log.info("Data export: deleted orphaned export ${it.key}")
+                } catch (e: Throwable) {
+                    log.error("Data export: couldn't delete orphaned export ${it.key}", e)
+                }
+            }
+    }
 
     private fun deleteOldExports() {
         dataExportRepo.findAllByOrderByCreatedDesc()
@@ -332,7 +373,11 @@ class DataExportService(
         jsonMapper.factory.createGenerator(out).use { gen ->
             gen.writeStartArray()
             jdbcTemplate.query(cardsSql) { rs ->
-                gen.writeObject(columnsToMap(rs, 1..rs.metaData.columnCount))
+                val card = columnsToMap(rs, 1..rs.metaData.columnCount)
+                card["dokCardNumber"] = dokCardNumber(
+                    rs.getInt("expansion"), rs.getString("card_title"), rs.getString("card_number")
+                )
+                gen.writeObject(card)
                 cardCount++
             }
             gen.writeEndArray()
@@ -374,11 +419,14 @@ class DataExportService(
         "files" to linkedMapOf(
             "decks.ndjson" to "Newline-delimited JSON. One deck per line. Each deck includes a sasValues object " +
                     "with the deck's SAS and search values, or null if the deck hasn't been rated yet.",
-            "cards.json" to "JSON array of every card in the card table, including its traits.",
+            "cards.json" to "JSON array of every card in the card table, including its traits and dokCardNumber.",
             "manifest.json" to "This file.",
         ),
         "notes" to listOf(
             "cardIds and bonusIconsString are JSON-encoded strings, exactly as stored by Decks of KeyForge.",
+            "cardIds maps each house to that house's cards. Link a deck card to cards.json by matching the house to " +
+                    "house, and expansion, cardNumber and enhanced to the card's expansion, dokCardNumber and enhanced. " +
+                    "Use dokCardNumber rather than cardNumber because a few cards share a printed card number.",
             "houseNamesString is a pipe (|) separated list of house names.",
             "Timestamps are ISO-8601 in UTC.",
             "Feel free to share this file. Please credit and link to https://decksofkeyforge.com if you use it.",

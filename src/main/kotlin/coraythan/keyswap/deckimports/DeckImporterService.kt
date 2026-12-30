@@ -248,17 +248,22 @@ class DeckImporterService(
                 if (deckToProcess == null) {
                     null
                 } else {
-                    importDeck(deckToProcess.deckKeyforgeId, false).also { result ->
-                        if (result.success) {
-                            importRefreshDeckIdRepo.deleteById(result.deckKeyforgeId)
+                    val result = if (deckToProcess.refreshExisting) {
+                        refreshExistingDeck(deckToProcess.deckKeyforgeId)
+                    } else {
+                        importDeck(deckToProcess.deckKeyforgeId, false)
+                    }
+                    result.also {
+                        if (it.success) {
+                            importRefreshDeckIdRepo.deleteById(deckToProcess.deckKeyforgeId)
                         }
                     }
                 }
             }
         } catch (e: Exception) {
-            val deckId = process?.deckKeyforgeId ?: throw e
-            log.warn("Failed processing deck $deckId", e)
-            markDeckProcessingFailed(deckId, e.message)
+            val failedProcess = process ?: throw e
+            log.warn("Failed processing deck ${failedProcess.deckKeyforgeId}", e)
+            markDeckProcessingFailed(failedProcess, e.message)
             return DeckImportOutcome.Failed
         }
 
@@ -266,7 +271,7 @@ class DeckImporterService(
             return DeckImportOutcome.Stopped("No more decks to process.")
         }
 
-        val processedDeckId = process?.deckKeyforgeId
+        val processed = process
             ?: error("Deck import returned a result without selecting a deck.")
 
         if (result.masterVaultApiException) {
@@ -274,23 +279,43 @@ class DeckImporterService(
         }
 
         if (!result.success) {
-            markDeckProcessingFailed(processedDeckId, result.failureReason)
+            markDeckProcessingFailed(processed, result.failureReason)
             return DeckImportOutcome.Failed
         }
 
         return DeckImportOutcome.Imported
     }
 
-    private fun markDeckProcessingFailed(deckId: String, reason: String?) {
+    private fun markDeckProcessingFailed(process: ImportRefreshDeckId, reason: String?) {
         deckImportTransaction.execute {
             importRefreshDeckIdRepo.save(
-                ImportRefreshDeckId(
-                    deckKeyforgeId = deckId,
+                process.copy(
                     processingFailed = true,
                     processingFailedReason = reason,
                 )
             )
         } ?: error("Deck failure status transaction returned no result.")
+    }
+
+    private fun refreshExistingDeck(deckId: String): ImportDeckResult {
+        val existingDeck = deckRepo.findByKeyforgeId(deckId)
+            ?: return importDeck(deckId, false)
+        val mvDeck = try {
+            keyforgeApi.findDeck(deckId, true)
+        } catch (e: RestClientException) {
+            log.warn("Master Vault request failed refreshing deck $deckId", e)
+            return ImportDeckResult(deckId, success = false, failureReason = e.message, masterVaultApiException = true)
+        } ?: return ImportDeckResult(
+            deckId,
+            success = false,
+            failureReason = "Null deck from Master Vault API",
+            masterVaultApiException = true,
+        )
+
+        cardService.refreshAllCardsForDeck(mvDeck)
+        val result = deckCreationService.saveKeyForgeDeck(mvDeck.data, existingDeck)
+        if (result.error == null) log.info("Refreshed existing deck $deckId from the Master Vault")
+        return ImportDeckResult(deckId, success = result.error == null, failureReason = result.error)
     }
 
     fun updateDeck(deckId: String) {
