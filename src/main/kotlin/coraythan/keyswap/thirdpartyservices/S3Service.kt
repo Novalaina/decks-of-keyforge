@@ -2,8 +2,17 @@ package coraythan.keyswap.thirdpartyservices
 
 import aws.sdk.kotlin.runtime.auth.credentials.StaticCredentialsProvider
 import aws.sdk.kotlin.services.s3.S3Client
+import aws.sdk.kotlin.services.s3.model.AbortMultipartUploadRequest
+import aws.sdk.kotlin.services.s3.model.CompleteMultipartUploadRequest
+import aws.sdk.kotlin.services.s3.model.CompletedMultipartUpload
+import aws.sdk.kotlin.services.s3.model.CompletedPart
+import aws.sdk.kotlin.services.s3.model.CreateMultipartUploadRequest
 import aws.sdk.kotlin.services.s3.model.DeleteObjectRequest
+import aws.sdk.kotlin.services.s3.model.GetObjectRequest
+import aws.sdk.kotlin.services.s3.model.ListObjectsV2Request
 import aws.sdk.kotlin.services.s3.model.PutObjectRequest
+import aws.sdk.kotlin.services.s3.model.UploadPartRequest
+import aws.sdk.kotlin.services.s3.presigners.presignGetObject
 import aws.sdk.kotlin.services.s3control.model.S3ObjectMetadata
 import aws.smithy.kotlin.runtime.auth.awscredentials.Credentials
 import aws.smithy.kotlin.runtime.content.ByteStream
@@ -16,7 +25,14 @@ import org.springframework.stereotype.Service
 import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestTemplate
 import org.springframework.web.multipart.MultipartFile
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.*
+import kotlin.time.Duration
+
+private const val dataExportPartSize = 32 * 1024 * 1024
+
+data class DataExportObject(val key: String, val lastModified: java.time.Instant)
 
 @Service
 class S3Service(
@@ -24,6 +40,8 @@ class S3Service(
     private val awsAccesskey: String,
     @Value("\${aws-secret-key}")
     private val awsSecretkey: String,
+    @Value("\${data-export-bucket}")
+    private val dataExportBucket: String,
 
     private val restTemplate: RestTemplate,
 ) {
@@ -85,6 +103,116 @@ class S3Service(
     }
 
     private fun cardObjKey(cardUrl: String) = "$cardImagesFolder/$cardUrl.png"
+
+    /**
+     * Uploads in parts so exports larger than the 5GB single PUT limit still work.
+     */
+    fun uploadDataExport(file: Path, objKey: String) {
+        runBlocking {
+            s3Client().use { s3 ->
+                val uploadId = checkNotNull(
+                    s3.createMultipartUpload(CreateMultipartUploadRequest {
+                        bucket = dataExportBucket
+                        key = objKey
+                        contentType = "application/zip"
+                    }).uploadId
+                ) { "No upload id for data export upload" }
+
+                try {
+                    val parts = mutableListOf<CompletedPart>()
+                    Files.newInputStream(file).use { input ->
+                        val buffer = ByteArray(dataExportPartSize)
+                        var nextPartNumber = 1
+                        while (true) {
+                            val read = input.readNBytes(buffer, 0, buffer.size)
+                            if (read == 0) break
+                            val partNumberToUpload = nextPartNumber
+                            val response = s3.uploadPart(UploadPartRequest {
+                                bucket = dataExportBucket
+                                key = objKey
+                                this.uploadId = uploadId
+                                partNumber = partNumberToUpload
+                                body = ByteStream.fromBytes(if (read == buffer.size) buffer else buffer.copyOf(read))
+                            })
+                            parts.add(CompletedPart {
+                                partNumber = partNumberToUpload
+                                eTag = response.eTag
+                            })
+                            nextPartNumber++
+                        }
+                    }
+
+                    s3.completeMultipartUpload(CompleteMultipartUploadRequest {
+                        bucket = dataExportBucket
+                        key = objKey
+                        this.uploadId = uploadId
+                        multipartUpload = CompletedMultipartUpload {
+                            this.parts = parts
+                        }
+                    })
+                } catch (e: Throwable) {
+                    try {
+                        s3.abortMultipartUpload(AbortMultipartUploadRequest {
+                            bucket = dataExportBucket
+                            key = objKey
+                            this.uploadId = uploadId
+                        })
+                    } catch (abortException: Throwable) {
+                        log.error("Couldn't abort data export upload $objKey", abortException)
+                    }
+                    throw e
+                }
+            }
+        }
+    }
+
+    fun presignDataExportDownload(objKey: String, fileName: String, expiresIn: Duration): String {
+        return runBlocking {
+            s3Client().use { s3 ->
+                s3.presignGetObject(GetObjectRequest {
+                    bucket = dataExportBucket
+                    key = objKey
+                    responseContentDisposition = "attachment; filename=\"$fileName\""
+                }, expiresIn).url.toString()
+            }
+        }
+    }
+
+    fun listDataExports(prefix: String): List<DataExportObject> {
+        return runBlocking {
+            s3Client().use { s3 ->
+                val objects = mutableListOf<DataExportObject>()
+                var token: String? = null
+                do {
+                    val response = s3.listObjectsV2(ListObjectsV2Request {
+                        bucket = dataExportBucket
+                        this.prefix = prefix
+                        continuationToken = token
+                    })
+                    response.contents?.forEach { obj ->
+                        val key = obj.key
+                        val lastModified = obj.lastModified
+                        if (key != null && lastModified != null) {
+                            objects.add(DataExportObject(key, java.time.Instant.ofEpochSecond(lastModified.epochSeconds)))
+                        }
+                    }
+                    token = if (response.isTruncated == true) response.nextContinuationToken else null
+                } while (token != null)
+                objects
+            }
+        }
+    }
+
+    fun deleteDataExport(objKey: String) {
+        runBlocking {
+            s3Client().use { s3 ->
+                s3.deleteObject(DeleteObjectRequest {
+                    bucket = dataExportBucket
+                    key = objKey
+                })
+            }
+        }
+    }
 
     fun checkIfCardImageExists(cardUrl: String): Boolean {
 

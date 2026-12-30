@@ -12,6 +12,17 @@ import coraythan.keyswap.synergy.synergysystem.StaticAercValues
 import jakarta.persistence.*
 import java.time.ZonedDateTime
 
+/**
+ * The card number DoK uses in deck card ids. Usually the card's own number.
+ */
+fun dokCardNumber(expansion: Int, cardTitle: String, cardNumber: String) =
+    if (expansion == Expansion.MENAGERIE_2024.expansionNumber && cardTitle.toLegacyUrlFriendlyCardTitle() == "its-coming") {
+        // Fix stupid problem with veylan analyst and its coming having same card number in menagerie
+        "999"
+    } else {
+        cardNumber
+    }
+
 @Entity
 data class Card(
     @Id
@@ -68,12 +79,7 @@ data class Card(
 
     fun isEvilTwin() = this.cardTitle.contains(evilTwinCardName)
 
-    fun dokCardNumber() = if (expansion == Expansion.MENAGERIE_2024.expansionNumber && cardTitle.toLegacyUrlFriendlyCardTitle() == "its-coming") {
-        // Fix stupid problem with veylan analyst and its coming having same card number in menagerie
-        "999"
-    } else {
-        cardNumber
-    }
+    fun dokCardNumber() = dokCardNumber(expansion, cardTitle, cardNumber)
 
     fun toDoKCard(copyInto: DokCard? = null) = copyInto?.copy(
         cardTitle = this.cardTitle,

@@ -65,6 +65,19 @@ data class KeyUser(
     @Column(length = 64, insertable = false, updatable = false)
     val apiKeyHash: String? = null,
 
+    // Updated only through KeyUserRepo.setDataExportLink so saving a stale copy of the user can't overwrite it.
+    @JsonIgnore
+    @Column(insertable = false, updatable = false)
+    val dataExportLink: String? = null,
+
+    @JsonIgnore
+    @Column(insertable = false, updatable = false)
+    val dataExportLinkGenerated: ZonedDateTime? = null,
+
+    @JsonIgnore
+    @Column(insertable = false, updatable = false)
+    val dataExportLinkExportId: UUID? = null,
+
     val patreonId: String? = null,
 
     @Enumerated(EnumType.STRING)

@@ -12,6 +12,10 @@ data class ImportRefreshDeckId(
     val deckKeyforgeId: String,
     val processingFailed: Boolean = false,
     val processingFailedReason: String? = null,
+    /**
+     * Re-fetch a deck that's already in DoK from the Master Vault and resave it. Otherwise existing decks are skipped.
+     */
+    val refreshExisting: Boolean = false,
 )
 
 interface ImportRefreshDeckIdRepo : CrudRepository<ImportRefreshDeckId, String> {

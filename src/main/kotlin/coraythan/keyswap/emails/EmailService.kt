@@ -44,6 +44,16 @@ class EmailService(
         )
     }
 
+    fun sendDataExportLowDiskSpaceEmail(details: String) {
+        sendEmail(
+            "coraythan@gmail.com",
+            "DoK data export: not enough disk space",
+            "<p>$details</p><p>The export will keep retrying every 6 hours. Free up space in /var/tmp on the app " +
+                    "server or increase its storage volume.</p>",
+            "Data Export Low Disk Space"
+        )
+    }
+
     fun sendBoughtNowEmail(buyer: KeyUser, seller: KeyUser, deck: Deck, price: Int) {
         val currencySymbol = seller.currencySymbol
         val shippingCost = seller.shippingCost

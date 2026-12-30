@@ -137,8 +137,8 @@ class PublicApiEndpoints(
                 if (!dontRateLimitEmails.contains(userEmail)) {
                     throw RateExceededException(
                         "You've sent too many requests in the last minute. You've sent $requests in the last minute. Decks of KeyForge has been taken down " +
-                                "by this type of activity in the past. If you need to know the SAS for all decks, I provide a CSV file you should use for " +
-                                "that purpose. Otherwise, please contact me on discord, or at decksofkeyforge@gmail.com"
+                                "by this type of activity in the past. If you need SAS for all decks, $6+ Patrons can download the full data export " +
+                                "from https://decksofkeyforge.com/about/sellers-and-devs instead. Otherwise, please contact me on discord."
                     )
                 }
             }
