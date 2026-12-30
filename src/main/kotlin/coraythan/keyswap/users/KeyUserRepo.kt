@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query
 import org.springframework.data.querydsl.QuerydslPredicateExecutor
 import org.springframework.data.repository.CrudRepository
 import org.springframework.data.repository.query.Param
+import org.springframework.transaction.annotation.Transactional
 import java.time.ZonedDateTime
 import java.util.*
 
@@ -15,7 +16,7 @@ interface KeyUserRepo : JpaRepository<KeyUser, UUID>, QuerydslPredicateExecutor<
     fun findByEmailIgnoreCase(email: String): KeyUser?
     fun findByUsernameIgnoreCase(username: String): KeyUser?
     fun findByUsernameContainsIgnoreCase(username: String): List<KeyUser>
-    fun findByApiKey(apiKey: String): KeyUser?
+    fun findByApiKeyHash(apiKeyHash: String): KeyUser?
     fun findByPatreonId(patreonId: String): KeyUser?
     fun findByPatreonTier(tier: PatreonRewardsTier): List<KeyUser>
     fun findByManualPatreonTier(tier: PatreonRewardsTier): List<KeyUser>
@@ -25,7 +26,10 @@ interface KeyUserRepo : JpaRepository<KeyUser, UUID>, QuerydslPredicateExecutor<
 
     fun findTop100ByUpdateStatsTrue(): List<KeyUser>
 
-    fun existsByApiKey(apiKey: String): Boolean
+    @Transactional
+    @Modifying
+    @Query(value = "UPDATE key_user SET api_key_hash = ?2 WHERE id = ?1", nativeQuery = true)
+    fun replaceApiKeyHash(userId: UUID, apiKeyHash: String): Int
 
     @Modifying
     @Query("UPDATE KeyUser keyUser SET keyUser.password = ?3 WHERE lower(keyUser.email) = lower(?1) AND keyUser.password = ?2")

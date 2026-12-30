@@ -1,5 +1,6 @@
 package coraythan.keyswap.users
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import coraythan.keyswap.auctions.DeckListing
@@ -60,8 +61,9 @@ data class KeyUser(
 
     val lastVersionSeen: String?,
 
-    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-    val apiKey: String? = null,
+    @JsonIgnore
+    @Column(length = 64, insertable = false, updatable = false)
+    val apiKeyHash: String? = null,
 
     val patreonId: String? = null,
 
@@ -250,7 +252,7 @@ data class KeyUser(
     }
 
     override fun toString(): String {
-        return "KeyUser(id=$id, username='$username', email='$email', emailVerified=$emailVerified, password=$password, type=$type, publicContactInfo=$publicContactInfo, allowUsersToSeeDeckOwnership=$allowUsersToSeeDeckOwnership, allowsMessages=$allowsMessages, viewFutureSas=$viewFutureSas, currencySymbol='$currencySymbol', country=$country, lastVersionSeen=$lastVersionSeen, apiKey=$apiKey, patreonId=$patreonId, patreonTier=$patreonTier, lifetimeSupportCents=$lifetimeSupportCents, manualPatreonTier=$manualPatreonTier, removeManualPatreonTier=$removeManualPatreonTier, mostRecentDeckListing=$mostRecentDeckListing, sellerEmail=$sellerEmail, sellerEmailVerified=$sellerEmailVerified, discord=$discord, tcoUsername=$tcoUsername, storeName=$storeName, shippingCost=$shippingCost, allowsTrades=$allowsTrades, storeIconKey=$storeIconKey, storeBannerKey=$storeBannerKey, teamId=$teamId, updateStats=$updateStats, autoRenewListings=$autoRenewListings, created=$created, agreedToTermsOfService=$agreedToTermsOfService, rating=$rating, deckCount=$deckCount, forSaleCount=$forSaleCount, topSasAverage=$topSasAverage, highSas=$highSas, lowSas=$lowSas, totalPower=$totalPower, totalChains=$totalChains, mavericks=$mavericks, anomalies=$anomalies, primaryEmail='$primaryEmail')"
+        return "KeyUser(id=$id, username='$username', email='$email', emailVerified=$emailVerified, password=$password, type=$type, publicContactInfo=$publicContactInfo, allowUsersToSeeDeckOwnership=$allowUsersToSeeDeckOwnership, allowsMessages=$allowsMessages, viewFutureSas=$viewFutureSas, currencySymbol='$currencySymbol', country=$country, lastVersionSeen=$lastVersionSeen, patreonId=$patreonId, patreonTier=$patreonTier, lifetimeSupportCents=$lifetimeSupportCents, manualPatreonTier=$manualPatreonTier, removeManualPatreonTier=$removeManualPatreonTier, mostRecentDeckListing=$mostRecentDeckListing, sellerEmail=$sellerEmail, sellerEmailVerified=$sellerEmailVerified, discord=$discord, tcoUsername=$tcoUsername, storeName=$storeName, shippingCost=$shippingCost, allowsTrades=$allowsTrades, storeIconKey=$storeIconKey, storeBannerKey=$storeBannerKey, teamId=$teamId, updateStats=$updateStats, autoRenewListings=$autoRenewListings, created=$created, agreedToTermsOfService=$agreedToTermsOfService, rating=$rating, deckCount=$deckCount, forSaleCount=$forSaleCount, topSasAverage=$topSasAverage, highSas=$highSas, lowSas=$lowSas, totalPower=$totalPower, totalChains=$totalChains, mavericks=$mavericks, anomalies=$anomalies, primaryEmail='$primaryEmail')"
     }
 
 }
