@@ -48,7 +48,6 @@ data class DokCardInDeck(
     override fun compareTo(other: DokCardInDeck): Int {
         if (house != other.house) return house.compareTo(other.house)
         if (house == House.Prophecy) {
-            println("Comparing prophecy cards: ${this.card.cardTitle} with sort $sort vs ${other.card.cardTitle} with sort ${other.sort}")
             val bySort = nullsLast<Int>().compare(sort, other.sort)
             if (bySort != 0) return bySort
         }
