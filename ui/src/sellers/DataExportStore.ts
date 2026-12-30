@@ -25,19 +25,26 @@ export class DataExportStore {
     @observable
     generatingLink = false
 
+    private infoRequestVersion = 0
+
     findInfo = () => {
+        const requestVersion = ++this.infoRequestVersion
         this.loading = true
         axios.get(`${DataExportStore.SECURE_CONTEXT}/download-link`)
             .then((response: AxiosResponse<DataExportDownloadInfo>) => {
-                this.info = response.data
+                if (requestVersion === this.infoRequestVersion) {
+                    this.info = response.data
+                }
             })
             .finally(() => this.loading = false)
     }
 
     generateLink = async () => {
+        ++this.infoRequestVersion
         this.generatingLink = true
         try {
             const response: AxiosResponse<DataExportDownloadInfo> = await axios.post(`${DataExportStore.SECURE_CONTEXT}/download-link`)
+            ++this.infoRequestVersion
             this.info = response.data
         } catch (e) {
             // The axios error interceptor shows the error message. Refresh in case another tab already used this export's link.
