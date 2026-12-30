@@ -3,7 +3,7 @@ package coraythan.keyswap.publicapis
 import coraythan.keyswap.alliancedecks.AllianceDeckRepo
 import coraythan.keyswap.alliancedecks.OwnedAllianceDeckRepo
 import coraythan.keyswap.cards.dokcards.DokCardCacheService
-import coraythan.keyswap.config.BadRequestException
+import coraythan.keyswap.config.UnauthorizedException
 import coraythan.keyswap.decks.DeckRepo
 import coraythan.keyswap.decks.models.DeckSearchResult
 import coraythan.keyswap.decks.models.GenericDeck
@@ -18,10 +18,14 @@ import coraythan.keyswap.users.CurrentUserService
 import coraythan.keyswap.users.KeyUser
 import coraythan.keyswap.users.KeyUserRepo
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
+import java.security.SecureRandom
 import java.util.*
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 @Service
 class PublicApiService(
@@ -37,9 +41,30 @@ class PublicApiService(
     private val favoritedDeckRepo: FavoritedDeckRepo,
     private val funnyDeckRepo: FunnyDeckRepo,
     private val cardCache: DokCardCacheService,
+    @Value("\${api-key-hmac-secret}")
+    apiKeyHmacSecret: String,
 ) {
 
     private val log = LoggerFactory.getLogger(this::class.java)
+    private val secureRandom = SecureRandom()
+    private val apiKeyHmacKey = SecretKeySpec(decodeHmacSecret(apiKeyHmacSecret), HMAC_ALGORITHM)
+
+    companion object {
+        private const val HMAC_ALGORITHM = "HmacSHA256"
+        private const val MIN_HMAC_SECRET_BYTES = 32
+
+        private fun decodeHmacSecret(secret: String): ByteArray {
+            val bytes = try {
+                Base64.getDecoder().decode(secret.trim())
+            } catch (e: IllegalArgumentException) {
+                throw IllegalStateException("api-key-hmac-secret must be base64 encoded.")
+            }
+            check(bytes.size >= MIN_HMAC_SECRET_BYTES) {
+                "api-key-hmac-secret must decode to at least $MIN_HMAC_SECRET_BYTES bytes."
+            }
+            return bytes
+        }
+    }
 
     fun findMyDeckIds(user: KeyUser): List<String> {
         return ownedDeckRepo.findAllByOwnerId(user.id)
@@ -122,15 +147,23 @@ class PublicApiService(
 
     fun generateApiKey(): String {
         val currentUser = currentUserService.loggedInUserOrUnauthorized()
-        val apiKey = UUID.randomUUID().toString()
-        val updatedUser = currentUser.copy(apiKey = apiKey)
-        keyUserRepo.save(updatedUser)
+        val keyBytes = ByteArray(32).also(secureRandom::nextBytes)
+        val apiKey = Base64.getUrlEncoder().withoutPadding().encodeToString(keyBytes)
+        if (keyUserRepo.replaceApiKeyHash(currentUser.id, hashApiKey(apiKey)) != 1) {
+            throw UnauthorizedException("Your account no longer exists.")
+        }
         return apiKey
     }
 
     fun userForApiKey(apiKey: String): KeyUser {
-        return keyUserRepo.findByApiKey(apiKey)
-            ?: throw BadRequestException("Your api key is invalid. Please generate a new one.")
+        return keyUserRepo.findByApiKeyHash(hashApiKey(apiKey))
+            ?: throw UnauthorizedException("Your API key is invalid. Please generate a new one.")
+    }
+
+    private fun hashApiKey(apiKey: String): String {
+        val mac = Mac.getInstance(HMAC_ALGORITHM)
+        mac.init(apiKeyHmacKey)
+        return HexFormat.of().formatHex(mac.doFinal(apiKey.toByteArray()))
     }
 
     private fun findDeckSimple(deck: GenericDeck): DeckSearchResult {

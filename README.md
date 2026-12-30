@@ -70,18 +70,33 @@ createdb -h localhost -U postgres -W keyswap
 pg_restore -h localhost -U postgres --clean --if-exists --no-tablespaces --no-privileges --no-owner -d keyswap ./scripts/local-db-dump/dok-db.dump
 ```
 
-### Create configuration files
+### Create a local secrets file
 
-Create a file `/decks-of-keyforge/src/main/resources/appliaction-nocommit.yml` with the following contents:
+The server reads its secrets from environment variables and will not start until the required ones are set. For local
+development, create a `.env.local` file in the project root (`/decks-of-keyforge/.env.local`). Spring loads it from the
+working directory when you run `./gradlew bootRun`, or an IntelliJ run configuration whose working directory is the
+project root. It is Git-ignored and excluded from the Docker build context, and real environment variables take
+precedence over it.
 
-```yaml
-jwt-secret: ${JWT_SECRET:7f310842a0b446a99eb3da6b8b99efa57f310842a0b446a99eb3da6b8b99efa5}
+```properties
+# Generate each with: openssl rand -base64 32
+JWT_SECRET=<random value>
+API_KEY_HMAC_SECRET=<random value>
 
-aws-secret-key: ${AWS_SECRET_KEY:fake}
-patreon-secret-key: ${PATREON_SECRET:fake}
-patreon-client-id: ${PATREON_CLIENT_ID:fake}
-secret-api-key: fake
+# Third-party credentials. Placeholder values let the server start; the related features won't work locally.
+SECRET_API_KEY=fake
+AWS_ACCESS_KEY=fake
+AWS_SECRET_KEY=fake
+PATREON_SECRET=fake
+PATREON_CLIENT_ID=fake
+
+# Optional. Only needed to send email.
+SPRING_MAIL_PASSWORD=
 ```
+
+`JWT_SECRET` must be at least 32 bytes, and `API_KEY_HMAC_SECRET` must be base64 that decodes to at least 32 bytes. Use
+random local values, never production secrets, and never put secrets in a YAML file under `src/main/resources`; those
+files are packaged into the jar.
 
 Certain features will not work when you develop locally, for example emails, patreon refreshing, and uploading deck 
 verification pictures.
@@ -128,6 +143,20 @@ When you try to login locally, remember that all passwords for all users will be
 The above should be all you need to get started to code and test a simple change to the Decks of KeyForge codebase.
 
 # Maintenance
+
+## Public API key reset
+
+Flyway migration `V188` permanently revokes all existing DoK public API keys by dropping the plaintext column. Stop old application instances before applying it; they cannot use the new schema. After deployment, users must generate a new key on the Sellers and Devs page and update their integrations. The `Api-Key` header is unchanged, but keys are opaque strings, not UUIDs. New keys are shown only at generation and stored as HMAC-SHA-256 hashes keyed with a server secret.
+
+## Production secrets
+
+In production, set the secrets listed above as Elastic Beanstalk environment properties sourced from AWS Secrets Manager. Store each as a
+plaintext secret, not a key/value JSON secret. The EB instance profile needs `secretsmanager:GetSecretValue` on each
+secret, plus `kms:Decrypt` if it uses a customer-managed KMS key. Elastic Beanstalk reads secrets only when instances
+bootstrap, so restart the app server or update the environment after changing one.
+
+Changing `JWT_SECRET` logs out every user. Changing `API_KEY_HMAC_SECRET` invalidates every issued public API key, so
+treat it as permanent and back it up; losing it has the same effect.
 
 ## Deploy new version:
 

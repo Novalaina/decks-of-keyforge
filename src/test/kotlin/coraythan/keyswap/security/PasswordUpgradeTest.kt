@@ -10,6 +10,7 @@ import coraythan.keyswap.users.KeyUserService
 import coraythan.keyswap.users.PasswordResetCodeService
 import coraythan.keyswap.users.UserType
 import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
 import org.springframework.security.authentication.BadCredentialsException
@@ -37,6 +38,15 @@ class PasswordUpgradeTest {
         it.setUserDetailsService(userDetailsService)
         it.setPasswordEncoder(encoder)
         it.setUserDetailsPasswordService(userDetailsService)
+    }
+
+    @BeforeEach
+    fun stubSuccessfulReplacement() = stubReplacementResult(1)
+
+    private fun stubReplacementResult(rowsUpdated: Int) {
+        Mockito.`when`(
+            userRepo.replacePasswordHash(Mockito.anyString() ?: "", Mockito.anyString() ?: "", Mockito.anyString() ?: "")
+        ).thenReturn(rowsUpdated)
     }
 
     private fun userWith(password: String) = KeyUser(
@@ -86,6 +96,14 @@ class PasswordUpgradeTest {
         assertTrue(newHash.startsWith("{argon2}\$argon2id\$"))
         assertTrue(encoder.matches("legacy-password", newHash))
         assertFalse(encoder.matches("wrong-password", newHash))
+    }
+
+    @Test
+    fun `login is rejected if the password changed before the upgrade was saved`() {
+        val user = userWith(legacyHash)
+        stubReplacementResult(0)
+
+        assertThrows(BadCredentialsException::class.java) { login(user.email, "legacy-password") }
     }
 
     @Test

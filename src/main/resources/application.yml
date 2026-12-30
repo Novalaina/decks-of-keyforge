@@ -10,8 +10,11 @@ server:
 spring:
   application:
     name: keyswap
+  config:
+    # Local-only secrets file in the working directory. Never packaged; real environment variables take precedence.
+    import: optional:file:.env.local[.properties]
   profiles:
-    active: nocommit,generated,${ENV:dev}
+    active: generated,${ENV:dev}
   mvc:
     pathmatch:
       matching-strategy: ant_path_matcher
@@ -38,6 +41,7 @@ spring:
   mail:
     host: email-smtp.us-west-2.amazonaws.com
     username: AKIAI7543AJ4RKGUYHBA
+    password: ${SPRING_MAIL_PASSWORD}
     properties:
       mail:
         transport:
@@ -53,3 +57,12 @@ spring:
             required: true
 
 env: ${ENV:dev}
+
+# App Secrets. For local dev, these values should be set in .env.local in the project root directory.
+api-key-hmac-secret: ${API_KEY_HMAC_SECRET}
+patreon-secret-key: ${PATREON_SECRET}
+patreon-client-id: ${PATREON_CLIENT_ID}
+secret-api-key: ${SECRET_API_KEY}
+aws-access-key: ${AWS_ACCESS_KEY}
+aws-secret-key: ${AWS_SECRET_KEY}
+jwt-secret: ${JWT_SECRET}

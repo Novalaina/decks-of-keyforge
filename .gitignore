@@ -20,7 +20,8 @@
 
 /card-imgs/**/*.png
 
-application-nocommit.yml
+.env.local
+.env.*.local
 scripts/db-backups/
 scripts-local/
 *.dump

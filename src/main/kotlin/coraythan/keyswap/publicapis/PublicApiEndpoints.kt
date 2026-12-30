@@ -3,7 +3,6 @@ package coraythan.keyswap.publicapis
 import coraythan.keyswap.cards.dokcards.DokCardCacheService
 import coraythan.keyswap.config.BadRequestException
 import coraythan.keyswap.config.RateExceededException
-import coraythan.keyswap.config.UnauthorizedException
 import coraythan.keyswap.decks.Nothing
 import coraythan.keyswap.decks.SimpleDeckResponse
 import coraythan.keyswap.cards.FrontendCard
@@ -14,7 +13,7 @@ import coraythan.keyswap.scheduledException
 import coraythan.keyswap.stats.DeckStatistics
 import coraythan.keyswap.stats.StatsService
 import coraythan.keyswap.users.CurrentUserService
-import coraythan.keyswap.users.KeyUserRepo
+import coraythan.keyswap.users.KeyUser
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.web.bind.annotation.*
@@ -29,7 +28,6 @@ class PublicApiEndpoints(
     private val publicApiService: PublicApiService,
     private val statsService: StatsService,
     private val cardCache: DokCardCacheService,
-    private val keyUserRepo: KeyUserRepo,
     private val currentUserService: CurrentUserService,
     private val tournamentService: TournamentService,
     private val sasVersionService: SasVersionService,
@@ -58,7 +56,7 @@ class PublicApiEndpoints(
     fun findDeckSimple3(@RequestHeader("Api-Key") apiKey: String, @PathVariable id: String): SimpleDeckResponse {
 
         val publishedAercVersion = sasVersionService.findSasVersion()
-        this.rateLimit(apiKey)
+        authenticateAndRateLimit(apiKey)
 
         val deck = publicApiService.findDeckSimple(id)
         return SimpleDeckResponse(deck ?: Nothing(), publishedAercVersion)
@@ -69,7 +67,7 @@ class PublicApiEndpoints(
     fun findAllianceDeckSimple(@RequestHeader("Api-Key") apiKey: String, @PathVariable id: UUID): SimpleDeckResponse {
 
         val publishedAercVersion = sasVersionService.findSasVersion()
-        this.rateLimit(apiKey)
+        authenticateAndRateLimit(apiKey)
 
         val deck = publicApiService.findAllianceDeckSimple(id)
         return SimpleDeckResponse(deck ?: Nothing(), publishedAercVersion)
@@ -79,9 +77,7 @@ class PublicApiEndpoints(
     @GetMapping("/v1/stats")
     fun findStats1(@RequestHeader("Api-Key") apiKey: String): DeckStatistics {
 
-        this.rateLimit(apiKey)
-
-        val user = publicApiService.userForApiKey(apiKey)
+        val user = authenticateAndRateLimit(apiKey)
         log.info("Deck stats request from user ${user.email}")
         return statsService.findCurrentStats()
             ?: throw BadRequestException("Sorry, deck statistics are not available at this time.")
@@ -91,9 +87,7 @@ class PublicApiEndpoints(
     @GetMapping("/v1/cards")
     fun findCards1(@RequestHeader("Api-Key") apiKey: String): List<FrontendCard> {
 
-        this.rateLimit(apiKey)
-
-        val user = publicApiService.userForApiKey(apiKey)
+        val user = authenticateAndRateLimit(apiKey)
         log.info("Cards request from user ${user.email}")
         return cardCache.currentCards()
     }
@@ -104,16 +98,14 @@ class PublicApiEndpoints(
         @RequestHeader("Api-Key") apiKey: String,
         @RequestParam page: Int? = null
     ): List<PublicMyDeckInfo> {
-        this.rateLimit(apiKey)
-        val user = publicApiService.userForApiKey(apiKey)
+        val user = authenticateAndRateLimit(apiKey)
         return publicApiService.findMyDecks(user, page)
     }
 
     @CrossOrigin
     @GetMapping("/v1/my-alliances")
     fun findMyAlliances(@RequestHeader("Api-Key") apiKey: String): List<PublicMyDeckInfo> {
-        this.rateLimit(apiKey)
-        val user = publicApiService.userForApiKey(apiKey)
+        val user = authenticateAndRateLimit(apiKey)
 
         return publicApiService.findMyAlliances(user)
     }
@@ -121,7 +113,7 @@ class PublicApiEndpoints(
     @CrossOrigin
     @GetMapping("/v1/tournaments/{id}")
     fun findTournamentInfo(@RequestHeader("Api-Key") apiKey: String, @PathVariable id: Long): TournamentInfo {
-        this.rateLimit(apiKey)
+        authenticateAndRateLimit(apiKey)
         return tournamentService.findTourneyInfo(id)
     }
 
@@ -132,16 +124,12 @@ class PublicApiEndpoints(
         return publicApiService.findMyDeckIds(user)
     }
 
-    private fun rateLimit(apiKey: String) {
-        if (!this.rateLimiters.containsKey(apiKey) && !keyUserRepo.existsByApiKey(apiKey)) {
-            throw UnauthorizedException("Your API key does not exist.")
-        }
-
-        val requests = this.rateLimiters.getOrPut(apiKey, { 0 }) + 1
-        this.rateLimiters[apiKey] = requests
+    private fun authenticateAndRateLimit(apiKey: String): KeyUser {
+        val user = publicApiService.userForApiKey(apiKey)
+        val apiKeyHash = checkNotNull(user.apiKeyHash)
+        val requests = checkNotNull(rateLimiters.merge(apiKeyHash, 1, Int::plus))
 
         if (requests > maxApiRequests) {
-            val user = publicApiService.userForApiKey(apiKey)
             val realMaxRequests = user.realPatreonTier()?.maxApiRequests ?: maxApiRequests
             if (requests > realMaxRequests) {
                 val userEmail = user.email
@@ -155,5 +143,6 @@ class PublicApiEndpoints(
                 }
             }
         }
+        return user
     }
 }
