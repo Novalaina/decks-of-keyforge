@@ -63,9 +63,14 @@ private val deckPageSql = """
 """.trimIndent()
 
 private val cardsSql = """
-    SELECT c.*,
-           ARRAY(SELECT ct.traits FROM card_traits ct WHERE ct.card_id = c.id AND ct.traits IS NOT NULL ORDER BY ct.traits) AS traits
+    SELECT c.*, COALESCE(t.traits, ARRAY[]::varchar[]) AS traits
     FROM card c
+    LEFT JOIN (
+        SELECT card_id, array_agg(traits ORDER BY traits) AS traits
+        FROM card_traits
+        WHERE traits IS NOT NULL
+        GROUP BY card_id
+    ) t ON t.card_id = c.id
     ORDER BY c.id
 """.trimIndent()
 
