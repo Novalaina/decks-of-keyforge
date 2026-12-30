@@ -43,7 +43,7 @@ export const DataExportDownload = observer(() => {
     return (
         <PatreonRequired requiredLevel={dataExportPatreonTier} style={{marginTop: spacing(2)}}>
             {info == null ? (
-                <Loader/>
+                dataExportStore.loading ? <Loader/> : <Button onClick={dataExportStore.findInfo}>Retry Loading Export</Button>
             ) : !info.exportAvailable ? (
                 <Typography>
                     The data export hasn't been generated yet. Please check back soon!
