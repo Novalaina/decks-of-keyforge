@@ -55,7 +55,7 @@ export const DataExportDownload = observer(() => {
                         {info.deckCount!.toLocaleString()} decks and {info.cardCount!.toLocaleString()} cards
                         ({(info.exportSizeBytes! / 1024 / 1024).toFixed(0)} MB zipped).
                     </Typography>
-                    {info.link != null ? (
+                    {info.link != null && !info.canGenerateLink ? (
                         <div>
                             <Button
                                 variant={"contained"}
