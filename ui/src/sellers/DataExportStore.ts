@@ -19,6 +19,10 @@ export class DataExportStore {
     @observable
     info?: DataExportDownloadInfo
 
+    // The user that info, and any in-flight requests, belong to.
+    @observable
+    private userId?: string
+
     @observable
     loading = false
 
@@ -26,6 +30,24 @@ export class DataExportStore {
     generatingLink = false
 
     private infoRequestVersion = 0
+
+    /**
+     * Download info is per user, so clear it and ignore in-flight responses when the logged in user changes.
+     */
+    setUser = (userId?: string) => {
+        if (userId === this.userId) {
+            return
+        }
+        this.userId = userId
+        ++this.infoRequestVersion
+        this.info = undefined
+        this.loading = false
+        this.generatingLink = false
+    }
+
+    infoFor = (userId?: string) => this.isUser(userId) ? this.info : undefined
+
+    isUser = (userId?: string) => userId != null && userId === this.userId
 
     findInfo = () => {
         const requestVersion = ++this.infoRequestVersion
@@ -36,21 +58,32 @@ export class DataExportStore {
                     this.info = response.data
                 }
             })
-            .finally(() => this.loading = false)
+            .finally(() => {
+                if (requestVersion === this.infoRequestVersion) {
+                    this.loading = false
+                }
+            })
     }
 
     generateLink = async () => {
+        const userId = this.userId
         ++this.infoRequestVersion
         this.generatingLink = true
         try {
             const response: AxiosResponse<DataExportDownloadInfo> = await axios.post(`${DataExportStore.SECURE_CONTEXT}/download-link`)
-            ++this.infoRequestVersion
-            this.info = response.data
+            if (userId === this.userId) {
+                ++this.infoRequestVersion
+                this.info = response.data
+            }
         } catch (e) {
             // The axios error interceptor shows the error message. Refresh in case another tab already used this export's link.
-            this.findInfo()
+            if (userId === this.userId) {
+                this.findInfo()
+            }
         } finally {
-            this.generatingLink = false
+            if (userId === this.userId) {
+                this.generatingLink = false
+            }
         }
     }
 

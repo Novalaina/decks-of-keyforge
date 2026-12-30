@@ -18,13 +18,17 @@ const readableDateTime = (instant: string) => format(parseISO(instant), "MMM d, 
 
 export const DataExportDownload = observer(() => {
     const canDownload = userStore.patronLevelEqualToOrHigher(dataExportPatreonTier)
-    const info = dataExportStore.info
+    const userId = userStore.userId
+    // Only show info loaded for the current user, even before the effect below runs after a user change.
+    const info = dataExportStore.infoFor(userId)
+    const isCurrentUser = dataExportStore.isUser(userId)
 
     useEffect(() => {
-        if (canDownload) {
+        dataExportStore.setUser(userId)
+        if (canDownload && userId != null) {
             dataExportStore.findInfo()
         }
-    }, [canDownload])
+    }, [canDownload, userId])
 
     // Refresh when an active link expires so it isn't shown after it stops working.
     useEffect(() => {
@@ -43,7 +47,7 @@ export const DataExportDownload = observer(() => {
     return (
         <PatreonRequired requiredLevel={dataExportPatreonTier} style={{marginTop: spacing(2)}}>
             {info == null ? (
-                dataExportStore.loading ? <Loader/> : <Button onClick={dataExportStore.findInfo}>Retry Loading Export</Button>
+                dataExportStore.loading || !isCurrentUser ? <Loader/> : <Button onClick={dataExportStore.findInfo}>Retry Loading Export</Button>
             ) : !info.exportAvailable ? (
                 <Typography>
                     The data export hasn't been generated yet. Please check back soon!
@@ -75,7 +79,7 @@ export const DataExportDownload = observer(() => {
                             <ConfirmKeyButton
                                 variant={"contained"}
                                 color={"secondary"}
-                                disabled={dataExportStore.generatingLink}
+                                disabled={dataExportStore.generatingLink && isCurrentUser}
                                 title={"Generate Download Link"}
                                 description={
                                     "Please only download the data export once per month. Each download costs real money to serve, " +
